@@ -793,9 +793,9 @@ function tick() {
 function tickOnce() {
   if (TT?.active) {
     const pos = TT.audio.currentTime * 1000, dur = (TT.audio.duration || 0) * 1000;
-    $("[data-bar]").forEach((b) => (b.style.width = `${dur ? (pos / dur) * 100 : 0}%`));
-    $("[data-pos]").forEach((x) => (x.textContent = fmt(pos)));
-    $("[data-dur]").forEach((x) => (x.textContent = fmt(dur)));
+    $$("[data-bar]").forEach((b) => (b.style.width = `${dur ? (pos / dur) * 100 : 0}%`));
+    $$("[data-pos]").forEach((x) => (x.textContent = fmt(pos)));
+    $$("[data-dur]").forEach((x) => (x.textContent = fmt(dur)));
     return;
   }
   const pos = Math.min(current.dur, current.pos + (current.playing ? performance.now() - current.at : 0));
@@ -817,7 +817,7 @@ function togglePlay() {
 }
 $$("[data-toggle]").forEach((b) => (b.onclick = togglePlay));
 $$("[data-act]").forEach((b) => (b.onclick = () => skip(b.dataset.act)));
-$("[data-seek]").forEach((bar) => (bar.onclick = (e) => {
+$$("[data-seek]").forEach((bar) => (bar.onclick = (e) => {
   const r = bar.getBoundingClientRect();
   if (TT?.active) return void (TT.audio.currentTime = ((e.clientX - r.left) / r.width) * (TT.audio.duration || 0));
   const ms = Math.round(((e.clientX - r.left) / r.width) * current.dur);
@@ -2546,7 +2546,7 @@ async function ttCover(s) {
 
 /** Shows the TikTok sound in the bottom player, Now Playing panel, mini player and lyrics view. */
 async function ttBar(s, playing) {
-  $("[data-toggle]").forEach((b) => (b.innerHTML = icon(playing ? "pause" : "play")));
+  $$("[data-toggle]").forEach((b) => (b.innerHTML = icon(playing ? "pause" : "play")));
   $("shuffle").classList.toggle("on", TT.shuffle);
   $("repeat").classList.toggle("on", TT.repeat);
   $("repeat").querySelector("i").textContent = TT.repeat ? "1" : "";
