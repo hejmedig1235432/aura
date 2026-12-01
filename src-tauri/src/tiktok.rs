@@ -71,10 +71,16 @@ pub async fn tiktok_add(link: String) -> Result<Value, String> {
     std::fs::write(dir().join(format!("{id}.mp3")), &bytes).map_err(|e| e.to_string())?;
 
     let mut has_cover = false;
-    if let Some(cu) = m["cover"].as_str().or(d["cover"].as_str()) {
-        if let Ok(c) = http.get(cu).send().await {
-            if let Ok(b) = c.bytes().await {
-                has_cover = std::fs::write(dir().join(format!("{id}.jpg")), &b).is_ok();
+    // Only keep a real image the webview can show (TikTok sometimes answers HEIC or an error page).
+    for cu in [&m["cover"], &d["cover"], &d["origin_cover"], &d["author"]["avatar"]].into_iter().filter_map(|v| v.as_str()) {
+        let Ok(c) = http.get(cu).send().await else { continue };
+        let ok_type = c.headers().get("content-type").and_then(|v| v.to_str().ok())
+            .is_some_and(|t| ["image/jpeg", "image/png", "image/webp", "image/gif"].iter().any(|x| t.starts_with(x)));
+        if !c.status().is_success() || !ok_type { continue }
+        if let Ok(b) = c.bytes().await {
+            if !b.is_empty() && std::fs::write(dir().join(format!("{id}.jpg")), &b).is_ok() {
+                has_cover = true;
+                break;
             }
         }
     }

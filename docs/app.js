@@ -556,6 +556,7 @@ function trackView(el, eyebrow, title, tracks) {
 
 function markPlaying() {
   $$("tr.trow").forEach((r) => {
+    if (!r.dataset.uri) return; // TikTok rows: ttSync marks those
     const on = r.dataset.uri === current.uri;
     r.classList.toggle("playing", on);
     r.classList.toggle("paused", on && !current.playing);
@@ -567,6 +568,7 @@ function markPlaying() {
 
 const lastPlay = { uris: [] };
 async function playList(tracks, startUri) {
+  ttStop(); // a Spotify song takes over from a TikTok sound
   // Spotify takes a limited list per play request: send the 100 songs starting at the clicked one
   const all = tracks.map(trackUri);
   const from = Math.max(0, startUri ? all.indexOf(startUri) : 0);
@@ -734,6 +736,7 @@ function showRateLimit(secs) {
 async function refresh() {
   let ctx;
   if (Date.now() < pauseUntil) return;
+  if (TT?.active) return; // a TikTok sound owns the player right now
   try { ctx = await invoke("now_playing"); } catch (e) { backOff(e); return; }
   if (!ctx || !ctx.item) return;
   const t = ctx.item;
@@ -788,6 +791,13 @@ function tick() {
  *  the window is minimized, so then Aura's backend ticks it instead (twice a second); otherwise
  *  the widget froze and Up next didn't move on while Aura was minimized. */
 function tickOnce() {
+  if (TT?.active) {
+    const pos = TT.audio.currentTime * 1000, dur = (TT.audio.duration || 0) * 1000;
+    $("[data-bar]").forEach((b) => (b.style.width = `${dur ? (pos / dur) * 100 : 0}%`));
+    $("[data-pos]").forEach((x) => (x.textContent = fmt(pos)));
+    $("[data-dur]").forEach((x) => (x.textContent = fmt(dur)));
+    return;
+  }
   const pos = Math.min(current.dur, current.pos + (current.playing ? performance.now() - current.at : 0));
   const pct = current.dur ? (pos / current.dur) * 100 : 0;
   $$("[data-bar]").forEach((b) => (b.style.width = `${pct}%`));
@@ -799,6 +809,7 @@ function tickOnce() {
 }
 
 function togglePlay() {
+  if (TT?.active) return void (TT.audio.paused ? TT.audio.play() : TT.audio.pause());
   current.playing = !current.playing;
   current.pos += 0; current.at = performance.now();
   const action = current.playing ? "play" : "pause";
@@ -806,14 +817,16 @@ function togglePlay() {
 }
 $$("[data-toggle]").forEach((b) => (b.onclick = togglePlay));
 $$("[data-act]").forEach((b) => (b.onclick = () => skip(b.dataset.act)));
-$$("[data-seek]").forEach((bar) => (bar.onclick = (e) => {
+$("[data-seek]").forEach((bar) => (bar.onclick = (e) => {
   const r = bar.getBoundingClientRect();
+  if (TT?.active) return void (TT.audio.currentTime = ((e.clientX - r.left) / r.width) * (TT.audio.duration || 0));
   const ms = Math.round(((e.clientX - r.left) / r.width) * current.dur);
   current.pos = ms; current.at = performance.now();
   call("seek", { ms }).catch(() => {});
 }));
-$("shuffle").onclick = () => call("shuffle", { on: !current.shuffle }).then(refresh).catch(() => {});
+$("shuffle").onclick = () => TT?.active ? (TT.shuffle = !TT.shuffle, ttSync()) : call("shuffle", { on: !current.shuffle }).then(refresh).catch(() => {});
 $("repeat").onclick = () => {
+  if (TT?.active) return (TT.repeat = !TT.repeat, ttSync());
   const next = { off: "context", context: "track", track: "off" }[current.repeat] ?? "off";
   call("repeat", { mode: next }).then(refresh).catch(() => {});
 };
@@ -1041,6 +1054,7 @@ function nudgeVolume(delta) {
 }
 
 function seekBy(ms) {
+  if (TT?.active) return void (TT.audio.currentTime = Math.max(0, TT.audio.currentTime + ms / 1000));
   const pos = Math.max(0, Math.min(current.dur, current.pos + (current.playing ? performance.now() - current.at : 0) + ms));
   current.pos = pos; current.at = performance.now();
   call("seek", { ms: Math.round(pos) }).catch(() => {});
@@ -1375,6 +1389,7 @@ async function playNextFromUpNext() {
 }
 
 async function skip(action) {
+  if (TT?.active) return action === "prev" && TT.audio.currentTime > 3 ? void (TT.audio.currentTime = 0) : ttStep(action === "prev" ? -1 : 1);
   if (action === "next" && upNext.length) return playNextFromUpNext();
   await withFade(() => withDevice(() => invoke("control", { action })));
   setTimeout(refresh, 400);
@@ -2456,7 +2471,7 @@ document.addEventListener("click", (e) => {
 // Sounds saved from TikTok links, played by Aura itself (not Spotify). The audio element lives
 // outside the page, so a song keeps playing while you browse other views.
 
-const TT = { songs: [], idx: -1, shuffle: false, repeat: false, audio: new Audio(), urls: new Map() };
+var TT = { active: false, songs: [], idx: -1, shuffle: false, repeat: false, audio: new Audio(), urls: new Map() };
 TT.audio.volume = Number(localStorage.getItem("prism.ttVol") ?? 0.8);
 
 async function ttUrl(id, kind) {
@@ -2473,6 +2488,7 @@ async function ttPlay(i) {
   const s = TT.songs[i];
   if (!s) return;
   TT.idx = i;
+  TT.active = true;
   TT.audio.src = await ttUrl(s.id, "mp3");
   await TT.audio.play().catch(() => {});
   invoke("control", { action: "pause" }).catch(() => {}); // don't play over Spotify
@@ -2501,19 +2517,62 @@ TT.audio.ontimeupdate = () => {
 
 /** Updates the player card and the playing row on the TikTok page, if it's open. */
 async function ttSync() {
-  const card = $("tt-player");
-  if (!card) return;
   const s = TT.songs[TT.idx];
   const playing = s && !TT.audio.paused;
+  if (TT.active && s) await ttBar(s, playing);
+  const card = $("tt-player");
+  if (!card) return;
   $("tt-title").textContent = s ? s.title : "Pick a sound";
   $("tt-artist").textContent = s ? s.artist : "Paste a TikTok link above to add one";
   $("tt-toggle").innerHTML = icon(playing ? "pause" : "play");
   $("tt-shuffle").classList.toggle("on", TT.shuffle);
   $("tt-repeat").classList.toggle("on", TT.repeat);
   card.classList.toggle("playing", !!playing);
-  $$("#tt-list .trow").forEach((r) => r.classList.toggle("playing", r.dataset.id === s?.id));
+  $$("#tt-list .trow").forEach((r) => {
+    const on = TT.active && r.dataset.id === s?.id;
+    r.classList.toggle("playing", on);
+    r.classList.toggle("paused", on && !playing);
+    const num = r.querySelector(".num");
+    num.innerHTML = on ? `<span><span class="eq"><i></i><i></i><i></i></span></span>` : `<span>${Number(r.dataset.i) + 1}</span>`;
+  });
   const art = $("tt-art");
-  art.src = s?.cover ? await ttUrl(s.id, "jpg") : "logo.png";
+  art.src = await ttCover(s);
+}
+
+/** Cover for a sound, or Aura's logo if there's none (or it won't load). */
+async function ttCover(s) {
+  return s?.cover ? ttUrl(s.id, "jpg").catch(() => "logo.png") : "logo.png";
+}
+
+/** Shows the TikTok sound in the bottom player, Now Playing panel, mini player and lyrics view. */
+async function ttBar(s, playing) {
+  $("[data-toggle]").forEach((b) => (b.innerHTML = icon(playing ? "pause" : "play")));
+  $("shuffle").classList.toggle("on", TT.shuffle);
+  $("repeat").classList.toggle("on", TT.repeat);
+  $("repeat").querySelector("i").textContent = TT.repeat ? "1" : "";
+  if (ttBar.shown === s.id) return;
+  ttBar.shown = s.id;
+  current.uri = null; // so Spotify's song is shown again when it takes back over
+  $("np-title").textContent = $("pb-title").textContent = $("mini-title").textContent = $("lv-title").textContent = s.title;
+  $("pb-artist").textContent = $("mini-artist").textContent = $("lv-artist").textContent = s.artist;
+  $("np-sub").textContent = `${s.artist} — TikTok`;
+  $("np-plays").textContent = "";
+  $("lyrics").innerHTML = "";
+  $("like").classList.remove("liked");
+  const cover = await ttCover(s);
+  for (const id of ["np-cover", "pb-cover", "mini-cover", "lv-cover"]) $(id).src = cover;
+  $("lv-bg").style.backgroundImage = `url("${cover}")`;
+  markPlaying();
+}
+
+/** Hands the player back to Spotify. */
+function ttStop() {
+  if (!TT?.active) return;
+  TT.active = false;
+  ttBar.shown = null;
+  TT.audio.pause();
+  ttSync();
+  refresh();
 }
 
 async function renderTikTok(el) {
@@ -2528,7 +2587,7 @@ async function renderTikTok(el) {
       </form>
     </div>
     <div class="tt-player" id="tt-player">
-      <img id="tt-art" class="tt-art" alt="">
+      <img id="tt-art" class="tt-art" alt="" onerror="this.onerror=null;this.src='logo.png'">
       <div class="tt-info">
         <div class="eyebrow">NOW PLAYING</div>
         <h2 id="tt-title"></h2><p id="tt-artist" class="muted"></p>
@@ -2548,7 +2607,7 @@ async function renderTikTok(el) {
       <tbody>${TT.songs.map((s, i) => `
         <tr class="trow" data-i="${i}" data-id="${esc(s.id)}">
           <td class="num"><span>${i + 1}</span></td>
-          <td class="title"><div class="t-cell"><img data-cover="${s.cover ? esc(s.id) : ""}" src="logo.png"><div>
+          <td class="title"><div class="t-cell"><img data-cover="${s.cover ? esc(s.id) : ""}" src="logo.png" onerror="this.onerror=null;this.src='logo.png'"><div>
             <b>${esc(s.title)}</b><span>${esc(s.artist)}</span></div></div></td>
           <td class="muted">${esc(new Date(s.added).toLocaleDateString())}</td>
           <td class="tt-acts">

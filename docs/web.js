@@ -442,7 +442,13 @@
       if (!audio.ok) throw "Couldn't download the sound.";
       const mp3 = await audio.arrayBuffer();
       let jpg = null;
-      try { const c = await fetch(m.cover || d.cover); if (c.ok) jpg = await c.arrayBuffer(); } catch {}
+      // only keep a real image the browser can show (TikTok sometimes answers HEIC or an error page)
+      for (const cu of [m.cover, d.cover, d.origin_cover, d.author?.avatar].filter(Boolean)) {
+        try {
+          const c = await fetch(cu);
+          if (c.ok && /^image\/(jpeg|png|webp|gif)/.test(c.headers.get("content-type") ?? "")) { jpg = await c.arrayBuffer(); break; }
+        } catch {}
+      }
       await ttTx("files", "readwrite", (s) => { s.put(mp3, id + "mp3"); if (jpg) s.put(jpg, id + "jpg"); });
       const song = {
         id, link, added: new Date().toISOString(), cover: !!jpg,
