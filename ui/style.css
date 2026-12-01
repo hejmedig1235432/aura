@@ -573,3 +573,28 @@ body.karaoke .lyrics p.active .tr { -webkit-text-fill-color: rgba(255,255,255,.7
 #artist-songs .view-head { padding-top: 4px; }
 #artist-songs .view-head .eyebrow { display: none; }
 #artist-songs .view-head h1 { font-size: 20px; margin-bottom: 12px; }
+
+/* ---------- TikTok Sounds ---------- */
+.tt-add { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 999px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); max-width: 720px; }
+.tt-add:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.tt-add > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; opacity: .7; flex: none; }
+.tt-add input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: inherit; font: inherit; }
+.tt-add .pill.accent { padding: 9px 20px; font-size: 14px; }
+.tt-add .pill:disabled { opacity: .6; }
+.tt-player { position: sticky; top: 0; z-index: 2; display: flex; gap: 22px; align-items: center; margin: 0 24px 18px;
+  padding: 18px; border-radius: 16px; background: linear-gradient(120deg, color-mix(in srgb, var(--accent2) 22%, rgba(20,22,30,.85)), rgba(20,22,30,.85));
+  backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,.08); }
+.tt-art { width: 132px; height: 132px; border-radius: 12px; object-fit: cover; flex: none; box-shadow: 0 10px 30px rgba(0,0,0,.45); transition: transform .4s; }
+.tt-player.playing .tt-art { transform: scale(1.03); }
+.tt-info { flex: 1; min-width: 0; }
+.tt-info h2 { margin: 4px 0 2px; font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-info p { margin: 0 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-ctrl { display: flex; align-items: center; gap: 8px; }
+.tt-ctrl .big-play { width: 46px; height: 46px; }
+.tt-vol { width: 110px; margin-left: auto; }
+.tt-seekrow { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.tt-seekrow input { flex: 1; }
+.tt-acts { white-space: nowrap; opacity: 0; transition: opacity .15s; }
+.tracks tr.trow:hover .tt-acts { opacity: 1; }
+@media (max-width: 700px) { .tt-player { flex-direction: column; align-items: stretch; } .tt-art { width: 100%; height: auto; aspect-ratio: 1; } .tt-vol { display: none; } }

@@ -424,6 +424,7 @@ async function render(view) {
     // `await` matters: without it a page's error escaped this try, and you got "Spotify isn't
     // answering" after 25 s instead of the real reason
     if (view.kind === "home") return await renderHome(el);
+    if (view.kind === "tiktok") return renderTikTok(el);
     if (view.kind === "queue") return await renderQueue(el);
     if (view.kind === "stats") return await renderStats(el, view.range ?? "short_term");
     if (view.kind === "history") return await renderHistory(el);
@@ -2450,3 +2451,171 @@ document.addEventListener("click", (e) => {
   if (!a || a.closest("#view")) return;
   go({ kind: "artist", id: a.dataset.artist });
 });
+
+/* ================= TikTok Sounds ================= */
+// Sounds saved from TikTok links, played by Aura itself (not Spotify). The audio element lives
+// outside the page, so a song keeps playing while you browse other views.
+
+const TT = { songs: [], idx: -1, shuffle: false, repeat: false, audio: new Audio(), urls: new Map() };
+TT.audio.volume = Number(localStorage.getItem("prism.ttVol") ?? 0.8);
+
+async function ttUrl(id, kind) {
+  const key = id + kind;
+  if (!TT.urls.has(key)) {
+    const buf = await invoke("tiktok_file", { id, kind });
+    TT.urls.set(key, URL.createObjectURL(new Blob([buf], { type: kind === "mp3" ? "audio/mpeg" : "image/jpeg" })));
+  }
+  return TT.urls.get(key);
+}
+const ttSec = (s = 0) => fmt(Math.max(0, s) * 1000);
+
+async function ttPlay(i) {
+  const s = TT.songs[i];
+  if (!s) return;
+  TT.idx = i;
+  TT.audio.src = await ttUrl(s.id, "mp3");
+  await TT.audio.play().catch(() => {});
+  invoke("control", { action: "pause" }).catch(() => {}); // don't play over Spotify
+  ttSync();
+}
+function ttStep(dir) {
+  const n = TT.songs.length;
+  if (!n) return;
+  if (TT.shuffle && n > 1) {
+    let j; do j = Math.floor(Math.random() * n); while (j === TT.idx);
+    return ttPlay(j);
+  }
+  ttPlay((TT.idx + dir + n) % n);
+}
+TT.audio.onended = () => (TT.repeat ? ttPlay(TT.idx) : ttStep(1));
+TT.audio.onplay = TT.audio.onpause = () => ttSync();
+TT.audio.ontimeupdate = () => {
+  const bar = $("tt-seek");
+  if (!bar || bar.dragging) return;
+  const d = TT.audio.duration || 0;
+  bar.max = d || 1; bar.value = TT.audio.currentTime;
+  bar.style.setProperty("--p", `${d ? (TT.audio.currentTime / d) * 100 : 0}%`);
+  $("tt-cur").textContent = ttSec(TT.audio.currentTime);
+  $("tt-dur").textContent = ttSec(d);
+};
+
+/** Updates the player card and the playing row on the TikTok page, if it's open. */
+async function ttSync() {
+  const card = $("tt-player");
+  if (!card) return;
+  const s = TT.songs[TT.idx];
+  const playing = s && !TT.audio.paused;
+  $("tt-title").textContent = s ? s.title : "Pick a sound";
+  $("tt-artist").textContent = s ? s.artist : "Paste a TikTok link above to add one";
+  $("tt-toggle").innerHTML = icon(playing ? "pause" : "play");
+  $("tt-shuffle").classList.toggle("on", TT.shuffle);
+  $("tt-repeat").classList.toggle("on", TT.repeat);
+  card.classList.toggle("playing", !!playing);
+  $$("#tt-list .trow").forEach((r) => r.classList.toggle("playing", r.dataset.id === s?.id));
+  const art = $("tt-art");
+  art.src = s?.cover ? await ttUrl(s.id, "jpg") : "logo.png";
+}
+
+async function renderTikTok(el) {
+  TT.songs = await invoke("tiktok_list");
+  const playingId = TT.songs[TT.idx]?.id;
+  el.innerHTML = `
+    <div class="view-head">
+      <div class="eyebrow">YOUR SOUNDS</div><h1>TikTok Sounds</h1>
+      <form class="tt-add" id="tt-add">
+        ${icon("note")}<input id="tt-link" placeholder="Paste a TikTok link (tiktok.com/@user/video/… or vm.tiktok.com/…)" autocomplete="off" />
+        <button class="pill accent" id="tt-add-btn">Add song</button>
+      </form>
+    </div>
+    <div class="tt-player" id="tt-player">
+      <img id="tt-art" class="tt-art" alt="">
+      <div class="tt-info">
+        <div class="eyebrow">NOW PLAYING</div>
+        <h2 id="tt-title"></h2><p id="tt-artist" class="muted"></p>
+        <div class="tt-ctrl">
+          <button class="ic" id="tt-shuffle" title="Shuffle">${icon("shuffle")}</button>
+          <button class="ic" id="tt-prev" title="Previous">${icon("prev")}</button>
+          <button class="big-play" id="tt-toggle"></button>
+          <button class="ic" id="tt-next" title="Next">${icon("next")}</button>
+          <button class="ic" id="tt-repeat" title="Repeat one">${icon("repeat")}</button>
+          <input type="range" id="tt-vol" class="tt-vol" min="0" max="1" step="0.01" title="Volume">
+        </div>
+        <div class="tt-seekrow"><span id="tt-cur">0:00</span><input type="range" id="tt-seek" min="0" max="1" step="0.1" value="0"><span id="tt-dur">0:00</span></div>
+      </div>
+    </div>
+    ${TT.songs.length ? `<table class="tracks" id="tt-list">
+      <thead><tr><th>#</th><th>TITLE</th><th>ADDED</th><th></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>
+      <tbody>${TT.songs.map((s, i) => `
+        <tr class="trow" data-i="${i}" data-id="${esc(s.id)}">
+          <td class="num"><span>${i + 1}</span></td>
+          <td class="title"><div class="t-cell"><img data-cover="${s.cover ? esc(s.id) : ""}" src="logo.png"><div>
+            <b>${esc(s.title)}</b><span>${esc(s.artist)}</span></div></div></td>
+          <td class="muted">${esc(new Date(s.added).toLocaleDateString())}</td>
+          <td class="tt-acts">
+            <button class="ic" data-act-tt="rename" title="Edit song name">${icon("dots")}</button>
+            <button class="ic" data-act-tt="remove" title="Remove">${icon("x")}</button></td>
+          <td class="muted">${ttSec(s.duration)}</td>
+        </tr>`).join("")}</tbody></table>`
+      : `<div class="empty">No sounds yet. Paste a TikTok link above and press <b>Add song</b>: Aura saves the sound and its name so you can play it right here.</div>`}`;
+
+  // keep the current song selected even though the list was reloaded
+  TT.idx = TT.songs.findIndex((s) => s.id === playingId);
+  el.querySelectorAll("img[data-cover]").forEach(async (img) => {
+    if (img.dataset.cover) img.src = await ttUrl(img.dataset.cover, "jpg").catch(() => "logo.png");
+  });
+
+  $("tt-add").onsubmit = async (e) => {
+    e.preventDefault();
+    const link = $("tt-link").value.trim();
+    if (!link) return;
+    const btn = $("tt-add-btn");
+    btn.disabled = true; btn.textContent = "Adding…";
+    try {
+      const s = await invoke("tiktok_add", { link });
+      toast(`Added “${s.title}”`);
+      await renderTikTok(el);
+    } catch (err) {
+      toast(String(err));
+      btn.disabled = false; btn.textContent = "Add song";
+    }
+  };
+  $("tt-toggle").onclick = () => (TT.idx < 0 ? ttPlay(0) : TT.audio.paused ? TT.audio.play() : TT.audio.pause());
+  $("tt-prev").onclick = () => (TT.audio.currentTime > 3 ? (TT.audio.currentTime = 0) : ttStep(-1));
+  $("tt-next").onclick = () => ttStep(1);
+  $("tt-shuffle").onclick = () => { TT.shuffle = !TT.shuffle; ttSync(); };
+  $("tt-repeat").onclick = () => { TT.repeat = !TT.repeat; ttSync(); };
+  const vol = $("tt-vol");
+  vol.value = TT.audio.volume; vol.style.setProperty("--p", `${TT.audio.volume * 100}%`);
+  vol.oninput = () => {
+    TT.audio.volume = vol.value; vol.style.setProperty("--p", `${vol.value * 100}%`);
+    localStorage.setItem("prism.ttVol", vol.value);
+  };
+  const seek = $("tt-seek");
+  seek.oninput = () => { seek.dragging = true; $("tt-cur").textContent = ttSec(seek.value); };
+  seek.onchange = () => { TT.audio.currentTime = seek.value; seek.dragging = false; };
+
+  $("tt-list")?.addEventListener("click", async (e) => {
+    const row = e.target.closest("tr.trow");
+    if (!row) return;
+    const s = TT.songs[row.dataset.i];
+    const act = e.target.closest("[data-act-tt]")?.dataset.actTt;
+    if (act === "remove") {
+      if (!confirm(`Remove “${s.title}” from TikTok Sounds?`)) return;
+      if (TT.songs[TT.idx]?.id === s.id) { TT.audio.pause(); TT.audio.removeAttribute("src"); TT.idx = -1; }
+      await invoke("tiktok_remove", { id: s.id });
+      return renderTikTok(el);
+    }
+    if (act === "rename") {
+      const title = prompt("Song name", s.title);
+      if (title === null) return;
+      const artist = prompt("Artist", s.artist);
+      if (artist === null) return;
+      await invoke("tiktok_rename", { id: s.id, title, artist });
+      return renderTikTok(el);
+    }
+    if (TT.songs[TT.idx]?.id === s.id) TT.audio.paused ? TT.audio.play() : TT.audio.pause();
+    else ttPlay(Number(row.dataset.i));
+  });
+  ttSync();
+  TT.audio.ontimeupdate();
+}

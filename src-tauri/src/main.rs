@@ -26,6 +26,7 @@ mod offline;
 mod wallpaper;
 mod lyrics_index;
 mod plays;
+mod tiktok;
 
 struct App {
     sp: Mutex<AuthCodePkceSpotify>,
@@ -1124,7 +1125,8 @@ fn main() {
             artist, album, play_context, hotkeys::show_overlay,
             updates::check_update, updates::install_update,
             wallpaper::set_song_wallpaper, wallpaper::restore_wallpaper,
-            desk::toggle_desk, desk::desk_hot, request_stats, app_version, idle_secs
+            desk::toggle_desk, desk::desk_hot, request_stats, app_version, idle_secs,
+            tiktok::tiktok_list, tiktok::tiktok_add, tiktok::tiktok_rename, tiktok::tiktok_remove, tiktok::tiktok_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aura")

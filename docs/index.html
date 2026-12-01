@@ -11,14 +11,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0e1118" />
   <title>Aura</title>
-  <link rel="stylesheet" href="style.css?v=20261125184818" />
-  <link rel="stylesheet" href="web.css?v=20261125184818" />
+  <link rel="stylesheet" href="style.css?v=20261201175649" />
+  <link rel="stylesheet" href="web.css?v=20261201175649" />
   <link rel="icon" href="logo.png" />
   <meta name="description" content="Aura: a Spotify client with lyrics, stats and a glassy look." />
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute">
     <defs>
+      <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
       <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
       <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
@@ -104,6 +105,7 @@
         <nav>
           <a data-view="home"><span class="nav-ic"><svg><use href="#i-home"/></svg></span>Home</a>
           <a data-view="liked"><span class="nav-ic liked"><svg><use href="#i-heart"/></svg></span>Liked Songs</a>
+          <a data-view="tiktok"><span class="nav-ic"><svg><use href="#i-note"/></svg></span>TikTok Sounds</a>
           <a data-view="top"><span class="nav-ic"><svg><use href="#i-spark"/></svg></span>For You</a>
           <a data-view="recent"><span class="nav-ic"><svg><use href="#i-clock"/></svg></span>Recently Played</a>
           <a data-view="queue"><span class="nav-ic"><svg><use href="#i-queue"/></svg></span>Queue</a>
@@ -378,7 +380,7 @@
     <canvas id="saver-viz" class="saver-viz"></canvas>
   </div>
 
-  <script src="web.js?v=20261125184818"></script>
-  <script src="app.js?v=20261125184818"></script>
+  <script src="web.js?v=20261201175649"></script>
+  <script src="app.js?v=20261201175649"></script>
 </body>
 </html>

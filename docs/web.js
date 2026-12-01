@@ -404,6 +404,74 @@
   // browsers), so "open Spotify" opens the app; Aura then controls it like any Spotify device.
   if (window.AURA_MOBILE) commands.open_spotify = () => { location.href = "spotify:"; return null; };
 
+  /* ---------- TikTok Sounds: same as the app's tiktok.rs, kept in this browser's IndexedDB ---------- */
+  const ttDb = () => new Promise((ok, no) => {
+    const r = indexedDB.open("aura-tiktok", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("songs"); r.result.createObjectStore("files"); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  async function ttTx(store, mode, fn) {
+    const db = await ttDb();
+    return new Promise((ok, no) => {
+      const t = db.transaction(store, mode);
+      const req = fn(t.objectStore(store));
+      t.oncomplete = () => ok(req?.result);
+      t.onerror = () => no(t.error);
+    });
+  }
+  const ttList = async () => (await ttTx("songs", "readonly", (s) => s.get("list"))) ?? [];
+  const ttSave = (list) => ttTx("songs", "readwrite", (s) => s.put(list, "list"));
+  const nonEmpty = (v) => (typeof v === "string" && v.trim() ? v : null);
+  Object.assign(commands, {
+    tiktok_list: ttList,
+    tiktok_add: async ({ link }) => {
+      link = String(link ?? "").trim();
+      if (!/tiktok\.com/i.test(link)) throw "That doesn't look like a TikTok link.";
+      let r;
+      try { r = await (await fetch(`https://www.tikwm.com/api/?hd=0&url=${encodeURIComponent(link)}`)).json(); }
+      catch { throw "Couldn't reach the TikTok lookup service. Try again."; }
+      if (r.code !== 0 || !r.data) throw r.msg || "Couldn't read that TikTok link.";
+      const d = r.data, m = d.music_info || {};
+      const id = String(d.id).replace(/[^a-zA-Z0-9]/g, "");
+      const list = await ttList();
+      if (list.some((s) => s.id === id)) throw "That song is already in your TikTok Sounds.";
+      const audioUrl = m.play || d.music;
+      if (!audioUrl) throw "This TikTok has no sound to save.";
+      const audio = await fetch(audioUrl);
+      if (!audio.ok) throw "Couldn't download the sound.";
+      const mp3 = await audio.arrayBuffer();
+      let jpg = null;
+      try { const c = await fetch(m.cover || d.cover); if (c.ok) jpg = await c.arrayBuffer(); } catch {}
+      await ttTx("files", "readwrite", (s) => { s.put(mp3, id + "mp3"); if (jpg) s.put(jpg, id + "jpg"); });
+      const song = {
+        id, link, added: new Date().toISOString(), cover: !!jpg,
+        title: nonEmpty(m.title) ?? nonEmpty(d.title) ?? "Unknown sound",
+        artist: nonEmpty(m.author) ?? nonEmpty(d.author?.nickname) ?? "Unknown artist",
+        duration: m.duration || d.duration || 0,
+      };
+      await ttSave([song, ...list]);
+      return song;
+    },
+    tiktok_rename: async ({ id, title, artist }) => {
+      const list = await ttList();
+      const s = list.find((x) => x.id === id);
+      if (!s) throw "Song not found";
+      if (title?.trim()) s.title = title.trim();
+      if (artist?.trim()) s.artist = artist.trim();
+      await ttSave(list);
+    },
+    tiktok_remove: async ({ id }) => {
+      await ttSave((await ttList()).filter((x) => x.id !== id));
+      await ttTx("files", "readwrite", (s) => { s.delete(id + "mp3"); s.delete(id + "jpg"); });
+    },
+    tiktok_file: async ({ id, kind }) => {
+      const buf = await ttTx("files", "readonly", (s) => s.get(id + kind));
+      if (!buf) throw "File not found";
+      return buf;
+    },
+  });
+
   async function invoke(cmd, args = {}) {
     const fn = commands[cmd];
     if (!fn) throw `unknown command ${cmd}`;
