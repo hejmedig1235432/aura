@@ -1,7 +1,7 @@
 //! Discord Rich Presence: shows "Listening to Aura" with the current song on your profile.
 //! Talks to the Discord desktop app over its local IPC pipe; needs a Discord application id.
 
-use discord_rich_presence::activity::{Activity, ActivityType, Assets, StatusDisplayType, Timestamps};
+use discord_rich_presence::activity::{Activity, ActivityType, Assets, Party, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 
 #[derive(Default)]
@@ -24,14 +24,18 @@ impl Presence {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn set(&mut self, app_id: &str, title: &str, artist: &str, album: &str, image: &str, start_ms: i64, end_ms: i64) -> Result<(), String> {
-        let activity = Activity::new()
+    pub fn set(&mut self, app_id: &str, title: &str, artist: &str, album: &str, image: &str, start_ms: i64, end_ms: i64, uri: &str) -> Result<(), String> {
+        let mut activity = Activity::new()
             .activity_type(ActivityType::Listening)
             .status_display_type(StatusDisplayType::Details)
             .details(title)
             .state(artist)
             .assets(Assets::new().large_image(image).large_text(album))
             .timestamps(Timestamps::new().start(start_ms).end(end_ms));
+        // the song's Spotify id, so friends' Aura can play the same one (Listen Along)
+        if uri.starts_with("spotify:track:") {
+            activity = activity.party(Party::new().id(uri));
+        }
         let result = self.client(app_id)?.set_activity(activity);
         if result.is_err() {
             self.client = None; // reconnect next time (Discord may have restarted)

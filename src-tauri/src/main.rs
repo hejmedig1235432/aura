@@ -949,11 +949,12 @@ async fn top_items(app: State<'_, App>, kind: String, range: String) -> Res {
 #[allow(clippy::too_many_arguments)]
 async fn discord_set(
     handle: tauri::AppHandle, app_id: String, title: String, artist: String, album: String, image: String, start_ms: i64, end_ms: i64,
+    uri: Option<String>,
 ) -> Res {
     tauri::async_runtime::spawn_blocking(move || {
         let app = handle.state::<App>();
         let Ok(mut presence) = app.discord.try_lock() else { return Ok(()) };
-        presence.set(&app_id, &title, &artist, &album, &image, start_ms, end_ms)
+        presence.set(&app_id, &title, &artist, &album, &image, start_ms, end_ms, uri.as_deref().unwrap_or(""))
     })
     .await
     .map_err(err)??;

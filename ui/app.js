@@ -218,6 +218,7 @@ const isServerHiccup = (e) => /\b50[0234]\b|Bad Gateway|Service Unavailable|Gate
 const SERVER_HICCUP = "Spotify's servers didn't answer. Try again in a moment.";
 
 async function call(cmd, args) {
+  if (cmd === "seek") laStop(); // you moved in the song yourself
   lastAction = Date.now();
   try {
     return await invoke(cmd, args).catch(async (e) => {
@@ -425,6 +426,7 @@ async function render(view) {
     // answering" after 25 s instead of the real reason
     if (view.kind === "home") return await renderHome(el);
     if (view.kind === "tiktok") return renderTikTok(el);
+    if (view.kind === "listen") return renderListen(el);
     if (view.kind === "queue") return await renderQueue(el);
     if (view.kind === "stats") return await renderStats(el, view.range ?? "short_term");
     if (view.kind === "history") return await renderHistory(el);
@@ -569,6 +571,7 @@ function markPlaying() {
 const lastPlay = { uris: [] };
 async function playList(tracks, startUri) {
   ttStop(); // a Spotify song takes over from a TikTok sound
+  laStop();
   // Spotify takes a limited list per play request: send the 100 songs starting at the clicked one
   const all = tracks.map(trackUri);
   const from = Math.max(0, startUri ? all.indexOf(startUri) : 0);
@@ -621,7 +624,8 @@ function pollDelay() {
   return Math.min(15000, Math.max(2000, left - 6000));
 }
 
-async function withDevice(action) {
+async function withDevice(action, following = false) {
+  if (!following && !edgeBusy) laStop(); // you took over; edgeBusy: Aura retrying a song by itself
   lastAction = Date.now();
   try { return await action(); } catch (e) {
     if (isServerHiccup(e)) {
@@ -1305,6 +1309,7 @@ function updateSleepBadge() {
     sleep.endOfSong ? "1" : sleep.at ? Math.max(1, Math.ceil((sleep.at - Date.now()) / 60000)) : "";
 }
 async function sleepNow() {
+  laStop();
   const vol = sleep.startVol || +$("volume").value || 50;
   sleep.at = 0; sleep.endOfSong = false; sleep.startVol = 0;
   updateSleepBadge();
@@ -1451,12 +1456,13 @@ async function renderQueue(el) {
 
 $("discord-id").value = S.discordId;
 $("discord-id").oninput = (e) => { S.discordId = e.target.value.trim(); save(); updateDiscord(); };
-let discordWasPlaying = null, discordError = "";
+let discordWasPlaying = null, discordError = "", discordStart = null, discordSentAt = 0;
 function updateDiscord() {
-  if (!S.discord || !S.discordId || !current.uri || !current.playing) { invoke("discord_clear").catch(() => {}); return; }
+  if (!S.discord || !S.discordId || !current.uri || !current.playing) { discordStart = null; invoke("discord_clear").catch(() => {}); return; }
   const start = Date.now() - current.pos - (performance.now() - current.at);
+  discordStart = start; discordSentAt = Date.now();
   invoke("discord_set", {
-    appId: S.discordId,
+    appId: S.discordId, uri: current.uri,
     title: $("pb-title").textContent, artist: $("pb-artist").textContent,
     album: $("np-sub").textContent.split(" — ")[1] ?? "", image: current.cover ?? "aura",
     startMs: Math.round(start), endMs: Math.round(start + current.dur),
@@ -1487,6 +1493,8 @@ function onTrackChangeExtras(t) {
 function tickExtras(pos) {
   const left = current.dur - pos;
   if (current.playing !== discordWasPlaying) { discordWasPlaying = current.playing; updateDiscord(); }
+  // jumped in the song: correct the time on Discord too, so friends listening along jump with you
+  else if (discordStart && Date.now() - discordSentAt > 5000 && Math.abs(Date.now() - pos - discordStart) > 3000 && left > 0) updateDiscord();
   if (!current.playing || !current.dur) return;
 
   if (sleep.at && Date.now() >= sleep.at) { sleepNow(); return; }
@@ -1494,6 +1502,7 @@ function tickExtras(pos) {
   if (sleep.endOfSong && left < 1200 && ends.advancedFor !== current.uri) {
     ends.advancedFor = current.uri;
     sleep.endOfSong = false; updateSleepBadge();
+    laStop();
     invoke("control", { action: "pause" }).then(() => toast("Sleep timer: paused. Good night")).catch(() => {});
     return;
   }
@@ -1504,7 +1513,7 @@ function tickExtras(pos) {
     fadeVolume(ends.restoreVol, 0, 2200);
   }
   // play from Up next instead of letting Spotify continue
-  if (upNext.length && left < 1200 && ends.advancedFor !== current.uri) {
+  if (upNext.length && !LA?.follow && left < 1200 && ends.advancedFor !== current.uri) {
     ends.advancedFor = current.uri;
     const n = upNext.shift();
     saveUpNext();
@@ -2312,6 +2321,7 @@ const REPEAT = ["off", "context", "track"];
 listen("edge-state", ({ payload: s }) => {
   if (!s || !s.track) { edgeLiveAt = 0; return; } // playing elsewhere now: back to asking Spotify
   edgeLiveAt = Date.now();
+  if (TT?.active) return; // a TikTok sound owns the player: don't let Spotify's pause overwrite it
   const t = s.track;
   current.playing = !s.paused;
   current.pos = s.position + (s.paused ? 0 : Date.now() - s.at);
@@ -2487,8 +2497,11 @@ const ttSec = (s = 0) => fmt(Math.max(0, s) * 1000);
 async function ttPlay(i) {
   const s = TT.songs[i];
   if (!s) return;
+  laStop();
   TT.idx = i;
   TT.active = true;
+  current.playing = false;
+  updateDiscord(); // the Spotify song isn't playing any more
   TT.audio.src = await ttUrl(s.id, "mp3");
   await TT.audio.play().catch(() => {});
   invoke("control", { action: "pause" }).catch(() => {}); // don't play over Spotify
@@ -2677,4 +2690,241 @@ async function renderTikTok(el) {
   });
   ttSync();
   TT.audio.ontimeupdate();
+}
+
+/* ================= Listen Along ================= */
+// Follows a friend's music: Lanyard (lanyard.rest) shares the Discord status of people who joined
+// its Discord server. Friends on normal Spotify show up through Discord's own Spotify status,
+// friends on Aura through the song id Aura puts in its status (see discord.rs).
+
+const LANYARD_INVITE = "https://discord.gg/UrXF2cfJ7F";
+var LA = { friends: [], data: new Map(), follow: null, uri: null, start: 0, playing: false, fixes: 0, appliedAt: 0,
+  ws: null, beat: null, retry: null, pauseTimer: null, busy: false, again: false };
+try { LA.friends = JSON.parse(localStorage.getItem("aura.friends") || "[]").filter((f) => /^\d{17,20}$/.test(f?.id)); } catch {}
+const laSave = () => { try { localStorage.setItem("aura.friends", JSON.stringify(LA.friends)); } catch {} };
+const onListenPage = () => navHist.stack[navHist.idx]?.kind === "listen";
+const laNeeded = () => LA.friends.length > 0 && (!!LA.follow || onListenPage());
+const laName = (id) => LA.friends.find((f) => f.id === id)?.name ?? "your friend";
+
+/** The song in someone's Discord status, or null. */
+function laSong(p) {
+  const s = p?.spotify;
+  if (s && /^[A-Za-z0-9]{22}$/.test(s.track_id ?? "") && s.timestamps?.start) {
+    return { uri: `spotify:track:${s.track_id}`, title: s.song, artist: s.artist, art: s.album_art_url, start: +s.timestamps.start, end: +s.timestamps.end || 0 };
+  }
+  const a = (p?.activities ?? []).find((x) => /^spotify:track:[A-Za-z0-9]{22}$/.test(x.party?.id ?? "") && x.timestamps?.start);
+  if (!a) return null;
+  return {
+    uri: a.party.id, title: a.details, artist: a.state, start: +a.timestamps.start, end: +a.timestamps.end || 0,
+    art: (a.assets?.large_image ?? "").startsWith("mp:") ? a.assets.large_image.replace("mp:", "https://media.discordapp.net/") : "",
+  };
+}
+
+/* ---------- live updates ---------- */
+
+function laClose() {
+  clearInterval(LA.beat); clearTimeout(LA.retry);
+  LA.beat = LA.retry = null;
+  const ws = LA.ws;
+  LA.ws = null;
+  if (ws) { ws.onclose = ws.onmessage = null; ws.close(); }
+}
+function laConnect() {
+  laClose();
+  if (!laNeeded()) return;
+  const ws = LA.ws = new WebSocket("wss://api.lanyard.rest/socket");
+  const say = (msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.op === 1) {
+      say({ op: 2, d: { subscribe_to_ids: LA.friends.map((f) => f.id) } });
+      LA.beat = setInterval(() => (laNeeded() ? say({ op: 3 }) : laClose()), m.d.heartbeat_interval);
+    } else if (m.t === "INIT_STATE") {
+      for (const f of LA.friends) LA.data.set(f.id, m.d[f.id] ?? null);
+      laChanged();
+    } else if (m.t === "PRESENCE_UPDATE") {
+      const id = m.d.user_id ?? m.d.discord_user?.id;
+      LA.data.set(id, m.d);
+      laChanged(id);
+    }
+  };
+  ws.onclose = () => { clearInterval(LA.beat); LA.ws = null; LA.retry = setTimeout(laConnect, 5000); };
+}
+function laChanged(id) {
+  if (onListenPage()) laPaint();
+  if (LA.follow && (!id || id === LA.follow)) laSync();
+}
+
+/* ---------- following ---------- */
+
+function laStart(id) {
+  Object.assign(LA, { follow: id, uri: null, playing: false, fixes: 0 });
+  laBadge();
+  if (onListenPage()) laPaint();
+  if (!LA.ws) laConnect();
+  laSync();
+}
+/** Stops following; the current song keeps playing. Called when you pick, skip, pause or seek yourself. */
+function laStop() {
+  if (!LA?.follow) return;
+  const name = laName(LA.follow);
+  LA.follow = null;
+  clearTimeout(LA.pauseTimer);
+  LA.pauseTimer = null;
+  toast(`Stopped listening along with ${name}`);
+  laBadge();
+  if (onListenPage()) laPaint();
+}
+
+/** Makes Aura play what the friend plays. One run at a time; changes meanwhile cause another run. */
+async function laSync() {
+  if (LA.busy) { LA.again = true; return; }
+  LA.busy = true;
+  try {
+    do { LA.again = false; await laApply(LA.follow); } while (LA.again && LA.follow);
+  } finally { LA.busy = false; }
+}
+async function laApply(id) {
+  if (!id) return;
+  const s = laSong(LA.data.get(id));
+  if (!s) {
+    // Discord drops the status when they pause, and sometimes briefly between songs: wait a little
+    if (LA.playing && !LA.pauseTimer) {
+      LA.pauseTimer = setTimeout(async () => {
+        LA.pauseTimer = null;
+        if (LA.follow !== id || laSong(LA.data.get(id))) return;
+        LA.playing = false;
+        await invoke("control", { action: "pause" }).catch(() => {});
+        laBadge();
+        setTimeout(refresh, 400);
+      }, 4000);
+    }
+    return laBadge();
+  }
+  clearTimeout(LA.pauseTimer);
+  LA.pauseTimer = null;
+  if (s.end && Date.now() > s.end) return; // that song just finished: the next one is on its way
+  if (s.uri !== LA.uri || !LA.playing) {
+    if (s.uri !== LA.uri) LA.fixes = 0;
+    Object.assign(LA, { uri: s.uri, start: s.start, playing: true });
+    ttStop();
+    lastPlay.uris = [s.uri];
+    await pickDeviceFor(s.uri);
+    if (LA.follow !== id) return;
+    await withDevice(() => invoke("play_uris", { uris: [s.uri], start: s.uri }), true);
+    await new Promise((r) => setTimeout(r, 700)); // the player needs a moment before it can seek
+    if (LA.follow !== id) return;
+    if (Date.now() - s.start > 2500) await laSeek(s.start);
+    setTimeout(refresh, 500);
+  } else if (Math.abs(s.start - LA.start) > 3000) { // they jumped in the song
+    LA.start = s.start;
+    await laSeek(s.start);
+  }
+  LA.appliedAt = Date.now();
+  laBadge();
+}
+async function laSeek(start) {
+  const ms = Math.max(0, Date.now() - start);
+  await invoke("seek", { ms }).catch(() => {});
+  current.pos = ms; current.at = performance.now();
+}
+// Buffering or a retry can leave Aura behind: line it up again, at most 3 times per song
+setInterval(() => {
+  if (!LA.follow || !LA.playing || LA.busy || !current.playing || current.uri !== LA.uri) return;
+  if (LA.fixes >= 3 || Date.now() - LA.appliedAt < 8000) return;
+  const off = Date.now() - LA.start - (current.pos + performance.now() - current.at);
+  if (Math.abs(off) < 4000 || Date.now() - LA.start > current.dur) return;
+  LA.fixes++;
+  LA.appliedAt = Date.now();
+  laSeek(LA.start);
+}, 5000);
+
+/** The "Listening along with …" pill above the player. */
+function laBadge() {
+  const b = $("la-badge");
+  b.classList.toggle("hidden", !LA.follow);
+  if (!LA.follow) return;
+  $("la-badge-text").textContent = laSong(LA.data.get(LA.follow))
+    ? `Listening along with ${laName(LA.follow)}` : `Waiting for ${laName(LA.follow)} to play something`;
+}
+$("la-badge-stop").onclick = laStop;
+
+/* ---------- page ---------- */
+
+function renderListen(el) {
+  el.innerHTML = `
+    <div class="view-head">
+      <div class="eyebrow">WITH FRIENDS</div><h1>Listen Along</h1>
+      <form class="tt-add" id="la-add">
+        ${icon("users")}<input id="la-id" placeholder="Your friend's Discord user ID" autocomplete="off" inputmode="numeric" />
+        <button class="pill accent" id="la-add-btn">Add friend</button>
+      </form>
+    </div>
+    <div class="qlist" id="la-list"></div>
+    <div class="la-help">
+      <h3>How to add a friend</h3>
+      <ol>
+        <li>Your friend joins the Lanyard server on Discord once. <button class="pill" id="la-invite">Copy invite link</button></li>
+        <li>In Discord, turn on <b>Settings → Advanced → Developer Mode</b>, right-click your friend and choose <b>Copy User ID</b>.</li>
+        <li>Paste the ID above.</li>
+      </ol>
+      <p>Your friend needs Spotify linked to Discord, or Aura for Windows with its Discord status on.
+        To let friends follow you, join the same server and send them your own user ID.</p>
+      <p>Joining Lanyard makes someone's Discord status, including their music, visible to anyone who has their ID. Leaving the server stops it.</p>
+    </div>`;
+  $("la-invite").onclick = () => navigator.clipboard.writeText(LANYARD_INVITE)
+    .then(() => toast("Invite link copied. Send it to your friend.")).catch(() => toast(LANYARD_INVITE));
+  $("la-add").onsubmit = async (e) => {
+    e.preventDefault();
+    const id = $("la-id").value.match(/\d{17,20}/)?.[0];
+    if (!id) return toast("A Discord user ID is a long number, 17 to 20 digits.");
+    if (LA.friends.some((f) => f.id === id)) return toast("That friend is already on your list.");
+    const btn = $("la-add-btn");
+    btn.disabled = true;
+    try {
+      const r = await (await fetch(`https://api.lanyard.rest/v1/users/${id}`)).json();
+      if (!r.success) {
+        return toast(r.error?.code === "user_not_monitored"
+          ? "Lanyard can't see that person yet. They need to join its Discord server first." : r.error?.message ?? "Lanyard didn't accept that ID.");
+      }
+      const u = r.data.discord_user;
+      LA.friends.push({ id, name: u.global_name || u.username });
+      LA.data.set(id, r.data);
+      laSave();
+      laConnect();
+      if ($("la-id")) $("la-id").value = "";
+      if (onListenPage()) laPaint();
+    } catch { toast("Couldn't reach Lanyard. Try again in a moment."); } finally { btn.disabled = false; }
+  };
+  $("la-list").onclick = (e) => {
+    const id = e.target.closest("[data-friend]")?.dataset.friend;
+    const act = e.target.closest("[data-la]")?.dataset.la;
+    if (!id || !act) return;
+    if (act === "follow") return LA.follow === id ? laStop() : laStart(id);
+    if (LA.follow === id) laStop();
+    LA.friends = LA.friends.filter((f) => f.id !== id);
+    LA.data.delete(id);
+    laSave();
+    laConnect();
+    laPaint();
+  };
+  laPaint();
+  if (!LA.ws) laConnect();
+}
+
+function laPaint() {
+  const list = $("la-list");
+  if (!list) return;
+  list.innerHTML = LA.friends.map((f) => {
+    const p = LA.data.get(f.id), u = p?.discord_user, s = laSong(p), on = LA.follow === f.id;
+    const avatar = u?.avatar ? `https://cdn.discordapp.com/avatars/${f.id}/${u.avatar}.png?size=96` : "logo.png";
+    const status = s ? `${s.title} · ${s.artist}` : p ? "Not playing anything right now" : LA.data.has(f.id) ? "Not in Lanyard's server" : "Loading…";
+    return `<div class="qrow la-row${on ? " on" : ""}" data-friend="${f.id}">
+      <img class="la-avatar" src="${esc(avatar)}" alt="">
+      <div><b>${esc(f.name)}</b><span>${esc(status)}</span></div>
+      ${s?.art ? `<img src="${esc(s.art)}" alt="">` : ""}
+      <button class="pill${on ? "" : " accent"}" data-la="follow" ${s || on ? "" : "disabled"}>${on ? "Stop" : "Listen along"}</button>
+      <button class="ic" data-la="remove" title="Remove ${esc(f.name)}">${icon("x")}</button>
+    </div>`;
+  }).join("") || `<div class="empty">No friends added yet.</div>`;
 }
