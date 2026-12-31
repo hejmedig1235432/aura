@@ -804,6 +804,7 @@ function tickOnce() {
     const heardAt = pos - ttFxDelay() * 1000;
     syncLyrics(heardAt);
     karaokeTick(heardAt);
+    if (S.discord && !TT.audio.paused && Date.now() - discordSentAt > 4200 && discordLyric() !== discordLine) updateDiscord();
     return;
   }
   const pos = Math.min(current.dur, current.pos + (current.playing ? performance.now() - current.at : 0));
@@ -1505,10 +1506,11 @@ function updateDiscord() {
     const s = TT.songs[TT.idx], d = TT.audio.duration, on = S.discord && S.discordId && s && d && !TT.audio.paused;
     discordStart = null;
     if (!on) { invoke("discord_clear").catch(() => {}); return; }
+    discordSentAt = Date.now(); discordLine = discordLyric();
     const from = Date.now() - TT.audio.currentTime * 1000;
     const line = (v) => String(v || "TikTok").slice(0, 120).padEnd(2); // Discord wants 2 to 128 characters
     invoke("discord_set", {
-      appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: "TikTok sound", image: ttDiscordCover(s),
+      appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: discordLine || "TikTok sound", image: ttDiscordCover(s),
       // without the ?... part, which can hold details about who shared the link
       buttons: discordLinks(/^https:\/\/([\w-]+\.)*tiktok\.com\//i.test(s.link ?? "") ? ["Watch on TikTok", s.link.split(/[?#]/)[0]] : null),
       startMs: Math.round(from), endMs: Math.round(from + d * 1000),
@@ -2796,6 +2798,55 @@ async function ttBar(s, playing) {
   markPlaying();
 }
 
+/* ---------- the full song of a TikTok sound, on Spotify ---------- */
+
+const FULL = { id: null, q: "", hits: null, busy: false };
+
+/** What to search for: the sound's name without the things TikTok users add to it. */
+function fullQuery(s) {
+  const clean = (v) => String(v ?? "").replace(/[\u3164\u115f\u1160\uffa0\u200b-\u200f\u2060\ufeff]/g, " ") // blank letters used as empty names
+    .replace(/#\S+/g, " ").replace(/[([][^)\]]*(sped|speed|slow|reverb|remix|edit|tiktok|version|nightcore)[^)\]]*[)\]]/gi, " ")
+    .replace(/\b(sped up|speed up|slowed( down)?|reverb|nightcore)\b|\s\+\s/gi, " ").replace(/\s+/g, " ").trim();
+  const title = clean(s.title);
+  if (/^(original sound|som original|sonido original|son original|originalton|original lyd|unknown sound)\b/i.test(title)) return "";
+  return `${title} ${clean(s.artist).replace(/^unknown artist$/i, "")}`.trim();
+}
+async function fullFind(q) {
+  const id = FULL.id;
+  if (!q) return $("full-q")?.focus();
+  Object.assign(FULL, { q, busy: true, hits: null });
+  fullPaint();
+  const r = await invoke("search", { query: q }).catch((e) => { toast(`Search: ${e}`); return null; });
+  if (FULL.id !== id || FULL.q !== q) return; // another sound or another search by now
+  FULL.busy = false;
+  FULL.hits = r && normalize(r.items || []).slice(0, 5);
+  fullPaint();
+}
+/** The "Full song" card on the TikTok page. */
+function fullPaint() {
+  const box = $("tt-full"), s = TT.songs[TT.idx];
+  if (s && FULL.id !== s.id) Object.assign(FULL, { id: s.id, q: fullQuery(s), hits: null, busy: false });
+  if (!box) return;
+  box.classList.toggle("hidden", !s);
+  if (!s) return;
+  box.innerHTML = `<div class="subs-head"><b>Full song on Spotify</b></div>
+    <form class="full-find"><input id="full-q" placeholder="Song and artist" autocomplete="off" value="${esc(FULL.q)}"><button class="pill accent">${FULL.busy ? "Searching…" : "Find the full song"}</button></form>
+    ${!FULL.hits ? "" : FULL.hits.length ? `<div class="qlist full-hits">${FULL.hits.map((t, i) => `<div class="qrow heard-row" data-hit="${i}">
+        <img src="${esc(t.album?.images?.at(-1)?.url || "logo.png")}" alt="" onerror="this.onerror=null;this.src='logo.png'">
+        <div><b>${esc(t.name)}</b><span>${esc(artists(t))} · ${fmt(durOf(t))}</span></div>
+        <button class="ic" data-h="like" title="Save to Liked Songs">${icon("heart")}</button>
+        <button class="ic" data-h="playlist" title="Add to playlist">${icon("plus")}</button></div>`).join("")}</div>`
+      : `<small class="muted">Nothing found. Try the song's real name, or a few words of it.</small>`}`;
+  box.querySelector("form").onsubmit = (e) => { e.preventDefault(); if (!FULL.busy) fullFind($("full-q").value.trim()); };
+  box.onclick = (e) => {
+    const t = FULL.hits?.[e.target.closest("[data-hit]")?.dataset.hit], act = e.target.closest("[data-h]")?.dataset.h;
+    if (!t) return;
+    if (act === "like") return call("set_liked", { id: trackUri(t), on: true }).then(() => toast(`Saved “${t.name}” to Liked Songs`)).catch(() => {});
+    if (act === "playlist") return pickPlaylist(trackUri(t), e.clientX, e.clientY);
+    playList([t], trackUri(t));
+  };
+}
+
 /* ---------- subtitles for TikTok sounds ---------- */
 // TikTok sounds are clips, often renamed, so lyrics services rarely know them. Aura listens to the
 // sound itself instead, with a small speech recognition model that runs on this device.
@@ -2814,6 +2865,7 @@ function subsShow() {
   const s = subsNow();
   SUBS.editing = false;
   subsPaint();
+  if (TT.songs[TT.idx]?.id !== FULL.id || !$("tt-full")?.firstChild) fullPaint(); // keeps what's being typed
   if (!s) return;
   lyricLines = subs[s.id] ?? [];
   paintLyrics(`<p class="none">${subs[s.id] ? "No singing heard in this sound." : "No subtitles yet. Make them on the TikTok Sounds page."}</p>`);
@@ -2974,6 +3026,7 @@ async function renderTikTok(el) {
       </div>
     </div>
     <div class="tt-eq" id="tt-subs"></div>
+    <div class="tt-eq hidden" id="tt-full"></div>
     ${eqHtml()}
     ${TT.songs.length ? `<table class="tracks" id="tt-list">
       <thead><tr><th>#</th><th>TITLE</th><th class="tt-added">ADDED</th><th class="tt-acts"></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>

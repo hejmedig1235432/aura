@@ -744,3 +744,10 @@ html.web .la-card { bottom: calc(var(--below, 92px) + 16px); }
 .tt-eq #tt-lyrics { position: relative; height: 150px; box-sizing: border-box; padding: 50px 0 70px; overflow-y: auto; }
 .tt-eq #tt-lyrics p { font-size: 21px; padding: 5px 0; }
 #subs-text { width: 100%; height: 170px; resize: vertical; margin-bottom: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: 13px; line-height: 1.6; }
+/* TikTok page: full song */
+.full-find { display: flex; gap: 8px; }
+.full-find input { flex: 1; min-width: 0; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: 14px; }
+.full-find .pill { flex: none; }
+.tt-eq .full-hits { margin: 10px 0 0; padding: 0; }
+.full-hits + small, .full-find + small { display: block; margin-top: 10px; }
+@container (max-width: 420px) { .full-find { flex-wrap: wrap; } .full-find input { flex-basis: 100%; } }
