@@ -2852,7 +2852,7 @@ async function laApply(id) {
   if (s.end && Date.now() > s.end) return; // that song just finished: the next one is on its way
   if (s.uri !== LA.uri || !LA.playing) {
     if (s.uri !== LA.uri) LA.fixes = 0;
-    Object.assign(LA, { uri: s.uri, start: s.start, playing: true, filler: false });
+    Object.assign(LA, { uri: s.uri, start: s.start, playing: true, filler: false, since: Date.now(), logged: false });
     ttStop();
     lastPlay.uris = [s.uri];
     await pickDeviceFor(s.uri);
@@ -2907,6 +2907,7 @@ async function laSeek(start) {
 // Buffering or a retry can leave Aura behind: line it up again, at most 3 times per song
 setInterval(() => {
   if (LA.follow && LA.playing && !LA.pauseTimer && !laSong(LA.data.get(LA.follow))) laChanged(LA.follow); // song long over
+  heardLog();
   if (!LA.follow || !LA.playing || LA.busy || !current.playing || current.uri !== LA.uri) return;
   if (LA.fixes >= 3 || Date.now() - LA.appliedAt < 8000) return;
   const off = Date.now() - LA.start - (current.pos + performance.now() - current.at);
@@ -2943,6 +2944,7 @@ function renderListen(el) {
     <label class="la-filler">When their music stops, play
       <select id="la-filler"><option value="auto">my first playlist</option><option value="liked">Liked Songs</option>
         ${ownPlaylists().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}<option value="none">nothing (wait)</option></select></label>
+    <div id="heard"></div>
     <div class="la-help">
       <h3>How to add a friend</h3>
       <ol>
@@ -3002,6 +3004,7 @@ function renderListen(el) {
     laPaint();
   };
   laPaint();
+  heardRender();
   if (!LA.ws) laConnect();
 }
 
@@ -3278,4 +3281,78 @@ function renderSync() {
     renderSync();
     ttCloud();
   };
+}
+
+/* ================= songs heard with friends ================= */
+// Kept on this device, newest first: { f: friend id, n: friend's name, uri, t: title, a: artist, i: cover, at }
+
+let heard = [];
+try { heard = JSON.parse(localStorage.getItem("aura.heard") || "[]"); } catch {}
+const heardSave = () => { try { localStorage.setItem("aura.heard", JSON.stringify(heard)); } catch {} };
+let heardAll = false; // "Show all" pressed
+
+/** Remembers the song once you've heard 20 seconds of it together, so skipped songs stay out. */
+function heardLog() {
+  if (!LA.follow || !LA.playing || LA.logged || !current.playing || Date.now() - LA.since < 20000) return;
+  const s = laSong(LA.data.get(LA.follow));
+  if (!s || s.uri !== LA.uri) return;
+  LA.logged = true;
+  const last = heard[0];
+  if (last && last.uri === s.uri && last.f === LA.follow && Date.now() - last.at < 3600000) return; // paused, or on repeat
+  heard.unshift({ f: LA.follow, n: laName(LA.follow), uri: s.uri, t: s.title ?? "", a: s.artist ?? "", i: s.art ?? "", at: Date.now() });
+  heard.length = Math.min(heard.length, 1000);
+  heardSave();
+  if ($("heard-list")) heardPaint(); else if (onListenPage()) heardRender();
+}
+
+function heardRender() {
+  const box = $("heard");
+  if (!box) return;
+  heardAll = false;
+  if (!heard.length) {
+    box.innerHTML = `<h3 class="sub-head">Heard together</h3><p class="heard-none">Songs you listen to with a friend show up here, so you can find and save them later.</p>`;
+    return;
+  }
+  box.innerHTML = `<div class="heard-head"><h3 class="sub-head">Heard together</h3>
+      <label class="filter">${icon("search")}<input id="heard-q" placeholder="Song, artist or friend" /></label></div>
+    <div class="qlist" id="heard-list"></div>`;
+  $("heard-q").oninput = heardPaint;
+  $("heard-list").onclick = (e) => {
+    const act = e.target.closest("[data-h]")?.dataset.h;
+    if (act === "all") { heardAll = true; return heardPaint(); }
+    if (act === "clear") {
+      if (!confirm("Clear the whole list of songs heard with friends? This can't be undone.")) return;
+      heard = [];
+      heardSave();
+      return heardRender();
+    }
+    const h = heard.find((x) => String(x.at) === e.target.closest("[data-at]")?.dataset.at);
+    if (!h) return;
+    if (act === "like") return call("set_liked", { id: h.uri, on: true }).then(() => toast(`Saved “${h.t}” to Liked Songs`)).catch(() => {});
+    if (act === "playlist") return pickPlaylist(h.uri, e.clientX, e.clientY);
+    if (act === "remove") {
+      heard = heard.filter((x) => x !== h);
+      heardSave();
+      return heard.length ? heardPaint() : heardRender();
+    }
+    playList([{ uri: h.uri }], h.uri);
+  };
+  heardPaint();
+}
+function heardPaint() {
+  const q = $("heard-q").value.trim().toLowerCase();
+  const hits = heard.filter((h) => `${h.t} ${h.a} ${h.n}`.toLowerCase().includes(q));
+  const show = heardAll || q ? hits : hits.slice(0, 20);
+  let day = "";
+  $("heard-list").innerHTML = show.map((h) => {
+    const d = new Date(h.at), key = dayKey(d), head = key === day ? "" : `<div class="heard-day">${esc(dayLabel(key))}</div>`;
+    day = key;
+    return `${head}<div class="qrow heard-row" data-at="${h.at}" data-uri="${esc(h.uri)}">
+      <img src="${esc(h.i || "logo.png")}" alt="" loading="lazy" onerror="this.onerror=null;this.src='logo.png'">
+      <div><b>${esc(h.t)}</b><span>${esc(h.a)}</span><span>with ${esc(h.n)} · ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div>
+      <button class="ic" data-h="like" title="Save to Liked Songs">${icon("heart")}</button>
+      <button class="ic" data-h="playlist" title="Add to playlist">${icon("plus")}</button>
+      <button class="ic" data-h="remove" title="Remove from this list">${icon("x")}</button></div>`;
+  }).join("") + (show.length ? `<div class="heard-foot">${show.length < hits.length ? `<button class="pill" data-h="all">Show all ${hits.length}</button>` : ""}
+      <button class="pill" data-h="clear">Clear list</button></div>` : `<div class="empty">No songs match.</div>`);
 }

@@ -709,3 +709,12 @@ html.web .la-card { bottom: calc(var(--below, 92px) + 16px); }
 }
 .la-filler { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 24px 20px; font-size: 14px; }
 .la-filler select { max-width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #1b1f2a; color: #fff; font: inherit; }
+/* songs heard with friends */
+#heard { margin-bottom: 12px; container-type: inline-size; }
+.heard-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; padding-right: 24px; margin-bottom: 8px; }
+.heard-head .filter { margin: 0 0 8px 24px; }
+.heard-none { margin: 0 24px 24px; color: var(--muted); font-size: 14px; }
+.heard-day { padding: 12px 10px 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.heard-row .ic { flex: none; }
+.heard-foot { display: flex; gap: 8px; padding: 12px 10px 0; }
+@container (max-width: 420px) { .heard-row { gap: 8px; } .heard-row .ic { width: 28px; } }
