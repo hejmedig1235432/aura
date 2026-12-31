@@ -1,7 +1,7 @@
 //! Discord Rich Presence: shows "Listening to Aura" with the current song on your profile.
 //! Talks to the Discord desktop app over its local IPC pipe; needs a Discord application id.
 
-use discord_rich_presence::activity::{Activity, ActivityType, Assets, Party, StatusDisplayType, Timestamps};
+use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, Party, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 
 #[derive(Default)]
@@ -24,7 +24,7 @@ impl Presence {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn set(&mut self, app_id: &str, title: &str, artist: &str, album: &str, image: &str, start_ms: i64, end_ms: i64, uri: &str) -> Result<(), String> {
+    pub fn set(&mut self, app_id: &str, title: &str, artist: &str, album: &str, image: &str, start_ms: i64, end_ms: i64, uri: &str, buttons: &[(String, String)]) -> Result<(), String> {
         let mut activity = Activity::new()
             .activity_type(ActivityType::Listening)
             .status_display_type(StatusDisplayType::Details)
@@ -36,6 +36,9 @@ impl Presence {
         if uri.starts_with("spotify:track:") {
             activity = activity.party(Party::new().id(uri));
         }
+        // Discord drops the whole status if a button breaks its limits: leave such a button out
+        let ok = |(label, url): &&(String, String)| (1..=32).contains(&label.len()) && url.starts_with("https://") && url.len() <= 512;
+        activity = activity.buttons(buttons.iter().filter(ok).take(2).map(|(l, u)| Button::new(l.as_str(), u.as_str())).collect());
         let result = self.client(app_id)?.set_activity(activity);
         if result.is_err() {
             self.client = None; // reconnect next time (Discord may have restarted)

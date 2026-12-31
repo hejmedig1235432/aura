@@ -17,7 +17,7 @@ const DEFAULTS = {
   accentMatch: false, accent: "#ffffff", gradientOn: true, accent2: "#fe9090",
   bgMode: "art", g1: "#0e1118", g2: "#3b4660", angle: 82,
   spotlight: true, spotSize: 226, spotStrength: 56,
-  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true, laFiller: "auto",
+  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true, laFiller: "auto", discordButtons: true,
 };
 const SWATCHES = ["#22c55e", "#2dd4bf", "#38bdf8", "#6366f1", "#a855f7", "#ec4899", "#f43f5e", "#f97316", "#facc15", "#a3e635", "#ffffff", "#94a3b8"];
 const PRESETS = {
@@ -98,6 +98,7 @@ function set(key, value) {
   save();
   applySettings();
   if (key === "material") invoke("set_material", { kind: value }).catch(() => {});
+  if (key === "discord" || key === "discordButtons") updateDiscord();
   if (key === "widgetHideIdle" || key === "widgetHideFullscreen") sendWidget();
   if (key === "autostart") invoke("set_autostart", { on: value }).catch((e) => toast(`Startup setting failed: ${e}`));
   if (key === "songWallpaper") {
@@ -1460,6 +1461,11 @@ async function renderQueue(el) {
 $("discord-id").value = S.discordId;
 $("discord-id").oninput = (e) => { S.discordId = e.target.value.trim(); save(); updateDiscord(); };
 let discordWasPlaying = null, discordError = "", discordStart = null, discordSentAt = 0;
+/** The buttons under the song on your Discord profile (Discord allows two). */
+function discordLinks(song) {
+  if (!S.discordButtons) return [];
+  return [...(song ? [song] : []), ["Get Aura", "https://hejmedig1235432.github.io/aura/"]];
+}
 function updateDiscord() {
   if (TT?.active) {
     const s = TT.songs[TT.idx], d = TT.audio.duration, on = S.discord && S.discordId && s && d && !TT.audio.paused;
@@ -1469,6 +1475,8 @@ function updateDiscord() {
     const line = (v) => String(v || "TikTok").slice(0, 120).padEnd(2); // Discord wants 2 to 128 characters
     invoke("discord_set", {
       appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: "TikTok sound", image: "aura",
+      // without the ?... part, which can hold details about who shared the link
+      buttons: discordLinks(/^https:\/\/([\w-]+\.)*tiktok\.com\//i.test(s.link ?? "") ? ["Watch on TikTok", s.link.split(/[?#]/)[0]] : null),
       startMs: Math.round(from), endMs: Math.round(from + d * 1000),
     }).catch(() => {});
     return;
@@ -1482,6 +1490,7 @@ function updateDiscord() {
     // the line under the artist: who you're listening along with, otherwise the album
     album: LA?.follow && LA.playing ? `Listening along with ${laName(LA.follow)}`.slice(0, 128) : $("np-sub").textContent.split(" — ")[1] ?? "",
     image: current.cover ?? "aura",
+    buttons: discordLinks(/^spotify:track:\w+$/.test(current.uri) ? ["Play on Spotify", `https://open.spotify.com/track/${current.uri.split(":")[2]}`] : null),
     startMs: Math.round(start), endMs: Math.round(start + current.dur),
   }).then(() => { discordError = ""; }).catch((e) => {
     if (String(e) !== discordError) { discordError = String(e); toast(`Discord: ${e}`); }
