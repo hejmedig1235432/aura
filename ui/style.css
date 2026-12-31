@@ -734,3 +734,13 @@ html.web .la-card { bottom: calc(var(--below, 92px) + 16px); }
 .eq-bands input[type=range], body:not(.grad) .eq-bands input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 4px; height: 120px; margin: 6px 0; touch-action: none;
   background: linear-gradient(0deg, var(--accent) var(--p, 50%), rgba(255,255,255,.15) var(--p, 50%)); }
 @container (max-width: 600px) { .tt-eq { margin: 0 16px 16px; padding: 12px 14px; } .tt-eq .seg button { padding: 7px 10px; font-size: 12px; } }
+.tt-fx { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 0 0 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.tt-eq .tt-fx .seg { margin: 0; }
+.tt-fx input { flex: 1; min-width: 110px; }
+.tt-fx input:disabled { opacity: .35; cursor: default; }
+/* TikTok page: subtitles */
+.subs-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.subs-head > :first-child { margin-right: auto; }
+.tt-eq #tt-lyrics { position: relative; height: 150px; box-sizing: border-box; padding: 50px 0 70px; overflow-y: auto; }
+.tt-eq #tt-lyrics p { font-size: 21px; padding: 5px 0; }
+#subs-text { width: 100%; height: 170px; resize: vertical; margin-bottom: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: 13px; line-height: 1.6; }

@@ -801,6 +801,9 @@ function tickOnce() {
     $$("[data-bar]").forEach((b) => (b.style.width = `${dur ? (pos / dur) * 100 : 0}%`));
     $$("[data-pos]").forEach((x) => (x.textContent = fmt(pos)));
     $$("[data-dur]").forEach((x) => (x.textContent = fmt(dur)));
+    const heardAt = pos - ttFxDelay() * 1000;
+    syncLyrics(heardAt);
+    karaokeTick(heardAt);
     return;
   }
   const pos = Math.min(current.dur, current.pos + (current.playing ? performance.now() - current.at : 0));
@@ -869,10 +872,29 @@ document.addEventListener("click", (e) => { if (!e.target.closest(".pop-wrap")) 
 
 /* ================= lyrics ================= */
 
+/** Everywhere lyrics show; the TikTok page has a box of its own while a sound plays. */
+const lyricBoxes = () => [$("lyrics"), $("mini-lyrics"), $("lv-lyrics"), TT?.active && $("tt-lyrics")].filter(Boolean);
+
+/** Puts lyrics on screen: the timed `lyricLines`, or `other` when there are none. */
+function paintLyrics(other) {
+  const html = lyricLines.length ? lyricLines.map((l, i) => `<p data-i="${i}">${esc(l.text)}</p>`).join("") : other;
+  lyricBoxes().forEach((b) => {
+    b.innerHTML = html;
+    b.style.paddingTop = lyricLines.length ? "" : "8px";
+    b.onclick = (e) => {
+      const i = e.target.closest("p")?.dataset.i;
+      if (i == null) return;
+      const ms = Math.round(lyricLines[i].t);
+      if (TT?.active) return void (TT.audio.currentTime = ms / 1000);
+      current.pos = ms; current.at = performance.now(); call("seek", { ms }).catch(() => {});
+    };
+  });
+  lastLine = -1;
+}
+
 async function loadLyrics(t) {
   lyricLines = [];
-  const boxes = [$("lyrics"), $("mini-lyrics"), $("lv-lyrics")];
-  boxes.forEach((b) => (b.innerHTML = ""));
+  lyricBoxes().forEach((b) => (b.innerHTML = ""));
   const uri = current.uri;
   const res = await invoke("lyrics", {
     artist: t.artists?.[0]?.name ?? "", title: t.name, album: t.album?.name ?? "", duration: Math.round(durOf(t) / 1000),
@@ -886,20 +908,9 @@ async function loadLyrics(t) {
       return m && { t: (+m[1] * 60 + +m[2]) * 1000, text: m[3] || "♪" };
     }).filter(Boolean);
   }
-  const html = lyricLines.length
-    ? lyricLines.map((l, i) => `<p data-i="${i}">${esc(l.text)}</p>`).join("")
-    : res?.plainLyrics
-      ? res.plainLyrics.split("\n").map((l) => `<p class="past">${esc(l) || "&nbsp;"}</p>`).join("")
-      : `<p class="none">${res?.instrumental ? "♪ Instrumental" : "No lyrics found for this track."}</p>`;
-  boxes.forEach((b) => {
-    b.innerHTML = html;
-    b.style.paddingTop = lyricLines.length ? "" : "8px";
-    b.onclick = (e) => {
-      const i = e.target.dataset?.i;
-      if (i != null) { const ms = Math.round(lyricLines[i].t); current.pos = ms; current.at = performance.now(); call("seek", { ms }).catch(() => {}); }
-    };
-  });
-  lastLine = -1;
+  paintLyrics(res?.plainLyrics
+    ? res.plainLyrics.split("\n").map((l) => `<p class="past">${esc(l) || "&nbsp;"}</p>`).join("")
+    : `<p class="none">${res?.instrumental ? "♪ Instrumental" : "No lyrics found for this track."}</p>`);
 }
 
 let lastLine = -1;
@@ -909,7 +920,7 @@ function syncLyrics(pos) {
   if (i === -2) i = lyricLines.length - 1;
   if (i === lastLine) return;
   lastLine = i;
-  for (const box of [$("lyrics"), $("mini-lyrics"), $("lv-lyrics")]) {
+  for (const box of lyricBoxes()) {
     box.querySelectorAll("p").forEach((p, j) => {
       p.classList.toggle("active", j === i);
       p.classList.toggle("past", j < i);
@@ -1689,7 +1700,7 @@ function karaokeTick(pos) {
   const line = lyricLines[lastLine], next = lyricLines[lastLine + 1];
   const end = next ? next.t : line.t + 4000;
   const k = Math.max(0, Math.min(1, (pos - line.t) / Math.max(400, end - line.t)));
-  for (const box of [$("lyrics"), $("mini-lyrics"), $("lv-lyrics")]) {
+  for (const box of lyricBoxes()) {
     box.querySelector(`p[data-i="${lastLine}"]`)?.style.setProperty("--k", `${(k * 100).toFixed(1)}%`);
   }
 }
@@ -1709,7 +1720,7 @@ async function translateLyrics() {
   // the song or the language may have changed (or translation been switched off) meanwhile
   if (!out || uri !== current.uri || translatedFor !== uri || S.translateTo !== target) return;
   const map = new Map(unique.map((l, i) => [l, out[i]]));
-  for (const b of [$("lyrics"), $("mini-lyrics"), $("lv-lyrics")]) {
+  for (const b of lyricBoxes()) {
     b.querySelectorAll(".tr").forEach((x) => x.remove());
     b.querySelectorAll("p").forEach((p) => {
       const src = p.firstChild?.textContent?.trim();
@@ -2540,7 +2551,7 @@ function ttVolume(v, unmute = true) {
   TT.vol = Math.max(0, Math.min(300, Math.round(v)));
   TT.audio.volume = Math.min(1, TT.vol / 100);
   if (unmute) TT.audio.muted = false;
-  if (TT.vol > 100 || eqGains().some(Boolean)) ttAmplify();
+  if (TT.vol > 100 || eqGains().some(Boolean) || ttFx().mode !== "off") ttAmplify();
   if (TT.gain) {
     const boost = Math.max(1, TT.vol / 100);
     TT.gain.gain.value = boost;
@@ -2567,7 +2578,13 @@ function ttAmplify() {
       f.frequency.value = hz; f.Q.value = 1; f.gain.value = eqGains()[i];
       return f;
     });
-    TT.eq.reduce((from, f) => from.connect(f), ctx.createMediaElementSource(TT.audio)).connect(TT.gain).connect(limit).connect(TT.drive).connect(clip).connect(ctx.destination);
+    // the plain sound and its reverb side by side
+    const from = TT.eq.reduce((a, f) => a.connect(f), ctx.createMediaElementSource(TT.audio));
+    TT.dry = ctx.createDelay(1); TT.wet = ctx.createGain(); TT.room = ctx.createConvolver();
+    from.connect(TT.dry).connect(TT.gain);
+    from.connect(TT.room).connect(TT.wet).connect(TT.gain);
+    fxApply();
+    TT.gain.connect(limit).connect(TT.drive).connect(clip).connect(ctx.destination);
   }
   TT.ctx.resume().catch(() => {});
 }
@@ -2591,7 +2608,7 @@ function eqPaint() {
   const box = $("tt-eq");
   if (!box) return;
   const g = eqGains(), name = Object.keys(EQ_PRESETS).find((k) => EQ_PRESETS[k].every((v, i) => v === g[i]));
-  box.querySelectorAll("input").forEach((el, i) => {
+  box.querySelectorAll(".eq-bands input").forEach((el, i) => {
     el.value = g[i]; paintRange(el);
     el.nextElementSibling.textContent = `${g[i] > 0 ? "+" : ""}${g[i]}`;
   });
@@ -2604,18 +2621,66 @@ function eqHtml() {
     <summary><b>Equalizer</b><span id="tt-eq-name" class="muted"></span></summary>
     <div class="seg">${Object.keys(EQ_PRESETS).map((k) => `<button data-eq="${k}">${k}</button>`).join("")}</div>
     <div class="eq-bands">${EQ_BANDS.map((v) => `<label title="Double-click to reset"><input type="range" min="-12" max="12" step="1" aria-label="${v} Hz"><i></i><span>${hz(v)}</span></label>`).join("")}</div>
+    <div class="tt-fx" id="tt-fx"><div class="seg">${Object.entries(FX_MODES).map(([k, v]) => `<button data-fx="${k}">${k === "off" ? "No reverb" : v}</button>`).join("")}</div>
+      <input type="range" min="0" max="100" title="How much reverb" aria-label="Reverb amount"></div>
     <small class="muted">For TikTok sounds. Spotify doesn't let apps change the sound of its songs.</small></details>`;
 }
 function eqWire() {
   const box = $("tt-eq");
   box.ontoggle = () => { S.eqClosed = !box.open; save(); };
   box.querySelector(".seg").onclick = (e) => { const k = e.target.dataset.eq; if (k) eqSet([...EQ_PRESETS[k]]); };
-  box.querySelectorAll("input").forEach((el, i) => {
+  box.querySelectorAll(".eq-bands input").forEach((el, i) => {
     const put = (v) => eqSet(eqGains().map((g, j) => (j === i ? v : g)));
     el.oninput = () => put(+el.value);
     el.ondblclick = () => put(0);
   });
+  $("tt-fx").onclick = (e) => { const m = e.target.dataset.fx; if (m) fxSet(m, ttFx().amount); };
+  $("tt-fx").querySelector("input").oninput = (e) => fxSet(ttFx().mode, +e.target.value);
   eqPaint();
+  fxPaint();
+}
+
+/* ---------- reverb (TikTok sounds) ---------- */
+
+const FX_MODES = { off: "Off", reverb: "Reverb", reverse: "Reverse reverb" };
+const FX_REVERSE = 0.6; // seconds a reversed echo swells up before the sound it belongs to
+const ttFx = () => ({ mode: FX_MODES[S.fxMode] ? S.fxMode : "off", amount: Math.max(0, Math.min(100, +(S.fxAmount ?? 50))) });
+/** How far the sound you hear runs behind the player: the swell has to come first. */
+const ttFxDelay = () => (TT.room && ttFx().mode === "reverse" ? FX_REVERSE : 0);
+
+function fxApply() {
+  if (!TT.room) return;
+  const { mode, amount } = ttFx(), ctx = TT.ctx;
+  if (TT.roomMode !== mode || !TT.room.buffer === (mode !== "off")) {
+    TT.roomMode = mode;
+    if (mode === "off") TT.room.buffer = null;
+    else {
+      // an echo is noise that fades away; played backwards it swells up instead
+      const secs = mode === "reverse" ? FX_REVERSE : 2.4, n = Math.round(secs * ctx.sampleRate), room = ctx.createBuffer(2, n, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = room.getChannelData(ch);
+        for (let i = 0; i < n; i++) d[mode === "reverse" ? n - 1 - i : i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+      }
+      TT.room.buffer = room;
+    }
+  }
+  TT.dry.delayTime.value = mode === "reverse" ? FX_REVERSE : 0;
+  TT.wet.gain.value = mode === "off" ? 0 : (amount / 100) * 2;
+}
+function fxSet(mode, amount) {
+  S.fxMode = mode; S.fxAmount = amount;
+  save();
+  if (TT.active && mode !== "off") ttAmplify();
+  fxApply();
+  fxPaint();
+}
+function fxPaint() {
+  const box = $("tt-fx");
+  if (!box) return;
+  const { mode, amount } = ttFx(), r = box.querySelector("input");
+  box.querySelectorAll("[data-fx]").forEach((b) => b.classList.toggle("sel", b.dataset.fx === mode));
+  r.value = amount; paintRange(r);
+  r.disabled = mode === "off";
 }
 
 /** Shows the TikTok volume slider in the bottom bar instead of Spotify's while a TikTok sound is on. */
@@ -2723,12 +2788,148 @@ async function ttBar(s, playing) {
   $("pb-artist").textContent = $("mini-artist").textContent = $("lv-artist").textContent = s.artist;
   $("np-sub").textContent = `${s.artist} — TikTok`;
   $("np-plays").textContent = "";
-  $("lyrics").innerHTML = "";
+  subsShow();
   $("like").classList.remove("liked");
   const cover = await ttCover(s);
   for (const id of ["np-cover", "pb-cover", "mini-cover", "lv-cover"]) $(id).src = cover;
   $("lv-bg").style.backgroundImage = `url("${cover}")`;
   markPlaying();
+}
+
+/* ---------- subtitles for TikTok sounds ---------- */
+// TikTok sounds are clips, often renamed, so lyrics services rarely know them. Aura listens to the
+// sound itself instead, with a small speech recognition model that runs on this device.
+
+let subs = {}; // sound id -> [{ t: ms, text }], empty when no singing was heard
+try { subs = JSON.parse(localStorage.getItem("aura.ttSubs") || "{}"); } catch {}
+const SUBS = { busy: null, status: "", editing: false, failed: new Set() };
+const subsNow = () => (TT.active ? TT.songs[TT.idx] : null);
+function subsSave(id, lines) {
+  subs[id] = lines;
+  try { localStorage.setItem("aura.ttSubs", JSON.stringify(subs)); } catch {}
+}
+
+/** Loads the playing sound's subtitles into every lyrics view. */
+function subsShow() {
+  const s = subsNow();
+  SUBS.editing = false;
+  subsPaint();
+  if (!s) return;
+  lyricLines = subs[s.id] ?? [];
+  paintLyrics(`<p class="none">${subs[s.id] ? "No singing heard in this sound." : "No subtitles yet. Make them on the TikTok Sounds page."}</p>`);
+  if (S.translateTo && lyricLines.length) translateLyrics();
+  if (S.autoSubs && !subs[s.id] && !SUBS.failed.has(s.id)) subsMake(s);
+}
+
+/** The Subtitles card on the TikTok page. */
+function subsPaint() {
+  const box = $("tt-subs");
+  if (!box) return;
+  const s = subsNow(), have = s && subs[s.id], busy = s && SUBS.busy === s.id;
+  box.innerHTML = `<div class="subs-head"><b>Subtitles</b>${s && !busy && !SUBS.editing
+    ? `<button class="pill" data-subs="edit">${have?.length ? "Edit" : "Write them yourself"}</button>
+       <button class="pill ${have ? "" : "accent"}" data-subs="make">${have ? "Listen again" : "Make subtitles"}</button>` : ""}</div>`
+    + (!s ? `<small class="muted">Play a sound to see its words here.</small>`
+      : busy ? `<small class="muted" id="subs-status">${esc(SUBS.status)}</small>`
+      : SUBS.editing ? `<textarea id="subs-text" spellcheck="false" placeholder="[0:05.0] First line\n[0:08.5] Second line"></textarea>
+        <div class="subs-head"><small class="muted">The time in front is when the line starts.</small><button class="pill" data-subs="cancel">Cancel</button><button class="pill accent" data-subs="save">Save</button></div>`
+      : have?.length ? `<div class="lyrics" id="tt-lyrics"></div>`
+      : have ? `<small class="muted">No singing heard in this sound.</small>`
+      : `<small class="muted">Aura listens to the sound and writes down the words, on this device. The first time it downloads about 100 MB.</small>`);
+  if (SUBS.editing && s) {
+    const ta = $("subs-text");
+    ta.value = (have ?? []).map((l) => `[${Math.floor(l.t / 60000)}:${((l.t % 60000) / 1000).toFixed(1).padStart(4, "0")}] ${l.text}`).join("\n");
+    ta.focus();
+  }
+  box.onclick = (e) => {
+    const a = e.target.dataset.subs;
+    if (!a) return;
+    if (a === "make") { S.autoSubs = true; save(); return subsMake(s); }
+    if (a === "save") {
+      const lines = $("subs-text").value.split("\n").map((l) => l.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.+)$/))
+        .filter(Boolean).map((m) => ({ t: Math.round((+m[1] * 60 + +m[2]) * 1000), text: m[3].trim() })).sort((x, y) => x.t - y.t);
+      if (!lines.length && $("subs-text").value.trim()) return toast("Start each line with its time, like [0:05.0]");
+      subsSave(s.id, lines);
+      return subsShow();
+    }
+    if (a === "cancel") return subsShow();
+    SUBS.editing = true;
+    subsPaint();
+  };
+}
+
+/** Speech recognition in a worker, so the app stays smooth and the library can't reach the rest of Aura. */
+const SUBS_WORKER = `
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5";
+self.onmessage = async (e) => {
+  try {
+    const sizes = {};
+    const asr = await pipeline("automatic-speech-recognition", "onnx-community/whisper-base", { dtype: "q8", device: "wasm", progress_callback: (p) => {
+      if (p.status !== "progress" || !p.total) return;
+      sizes[p.file] = [p.loaded, p.total];
+      const [a, b] = Object.values(sizes).reduce((x, y) => [x[0] + y[0], x[1] + y[1]], [0, 0]);
+      if (b > 5e6) self.postMessage({ progress: a / b });
+    } });
+    self.postMessage({ listening: true });
+    const r = await asr(e.data, { return_timestamps: true, chunk_length_s: 30, stride_length_s: 5 });
+    self.postMessage({ chunks: r.chunks });
+  } catch (err) { self.postMessage({ error: String(err?.message ?? err) }); }
+};`;
+
+/** Turns what was recognized into subtitle lines: no "[Music]", and long stretches split up. */
+function subsLines(chunks, durMs) {
+  const out = [];
+  for (const c of chunks) {
+    let from = (c.timestamp?.[0] ?? 0) * 1000;
+    const to = c.timestamp?.[1] != null ? c.timestamp[1] * 1000 : durMs;
+    const parts = c.text.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, "♪").split("♪").map((x) => x.trim()).filter((x) => /[\p{L}\p{N}]/u.test(x))
+      .flatMap((x) => (x.length > 60 ? x.match(/.{1,45}(?:\s|$)|\S+/g).map((y) => y.trim()).filter(Boolean) : [x]));
+    const total = parts.reduce((n, x) => n + x.length, 0);
+    // an instrumental intro counts as part of the first words: people sing about 11 letters a second
+    if (to - from > 10000) from = Math.max(from, to - (total / 11) * 1000);
+    let done = 0;
+    for (const text of parts) {
+      out.push({ t: Math.round(from + ((to - from) * done) / total), text });
+      done += text.length;
+    }
+  }
+  return out;
+}
+
+async function subsMake(s) {
+  if (SUBS.busy) return;
+  SUBS.busy = s.id;
+  const say = (msg) => { SUBS.status = msg; const el = $("subs-status"); if (el) el.textContent = msg; };
+  say("Getting ready…");
+  subsPaint();
+  let worker, src;
+  try {
+    const bytes = await (await fetch(await ttUrl(s.id, "mp3"))).arrayBuffer();
+    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes); // the model wants 16 kHz mono
+    const mono = new Float32Array(audio.length);
+    for (let ch = 0; ch < audio.numberOfChannels; ch++) audio.getChannelData(ch).forEach((v, i) => (mono[i] += v / audio.numberOfChannels));
+    src = URL.createObjectURL(new Blob([SUBS_WORKER], { type: "text/javascript" }));
+    worker = new Worker(src, { type: "module" });
+    const chunks = await new Promise((ok, no) => {
+      worker.onerror = () => no("couldn't load the speech recognition. Are you online?");
+      worker.onmessage = ({ data }) => {
+        if (data.progress) say(`Loading speech recognition… ${Math.round(data.progress * 100)}%`);
+        else if (data.listening) say("Listening to the sound…");
+        else if (data.error) no(data.error);
+        else ok(data.chunks);
+      };
+      worker.postMessage(mono, [mono.buffer]);
+    });
+    subsSave(s.id, subsLines(chunks, audio.duration * 1000));
+  } catch (e) {
+    SUBS.failed.add(s.id); // don't try by itself again until Aura restarts
+    toast(`Subtitles: ${e?.message ?? e}`);
+  } finally {
+    worker?.terminate(); // frees the memory
+    if (src) URL.revokeObjectURL(src);
+    SUBS.busy = null;
+  }
+  if (!SUBS.editing) subsShow(); // also starts on the sound playing by now, if that one has none yet
 }
 
 /** Hands the player back to Spotify. */
@@ -2738,6 +2939,7 @@ function ttStop() {
   ttBar.shown = null;
   TT.audio.pause();
   ttVolUI();
+  subsPaint();
   ttSync();
   refresh();
   updateDiscord();
@@ -2771,6 +2973,7 @@ async function renderTikTok(el) {
         <div class="tt-seekrow"><span id="tt-cur">0:00</span><input type="range" id="tt-seek" min="0" max="1" step="0.1" value="0"><span id="tt-dur">0:00</span></div>
       </div>
     </div>
+    <div class="tt-eq" id="tt-subs"></div>
     ${eqHtml()}
     ${TT.songs.length ? `<table class="tracks" id="tt-list">
       <thead><tr><th>#</th><th>TITLE</th><th class="tt-added">ADDED</th><th class="tt-acts"></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>
@@ -2789,6 +2992,7 @@ async function renderTikTok(el) {
     <div class="la-help" id="tt-sync"></div></div>`;
   renderSync();
   eqWire();
+  subsShow();
 
   // keep the current song selected even though the list was reloaded
   TT.idx = TT.songs.findIndex((s) => s.id === playingId);
