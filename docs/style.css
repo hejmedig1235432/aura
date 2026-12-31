@@ -707,3 +707,5 @@ html.web .la-card { bottom: calc(var(--below, 92px) + 16px); }
   #tt-list .tt-acts { width: 66px; padding: 0; }
   #tt-list .tt-acts .ic { width: 30px; }
 }
+.la-filler { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 24px 20px; font-size: 14px; }
+.la-filler select { max-width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #1b1f2a; color: #fff; font: inherit; }
