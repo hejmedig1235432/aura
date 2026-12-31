@@ -2540,7 +2540,7 @@ function ttVolume(v, unmute = true) {
   TT.vol = Math.max(0, Math.min(300, Math.round(v)));
   TT.audio.volume = Math.min(1, TT.vol / 100);
   if (unmute) TT.audio.muted = false;
-  if (TT.vol > 100) ttAmplify();
+  if (TT.vol > 100 || eqGains().some(Boolean)) ttAmplify();
   if (TT.gain) {
     const boost = Math.max(1, TT.vol / 100);
     TT.gain.gain.value = boost;
@@ -2549,7 +2549,7 @@ function ttVolume(v, unmute = true) {
   localStorage.setItem("prism.ttVol", TT.vol / 100);
   ttVolUI();
 }
-/** Sends the sound through an amplifier. Only once it's needed: a sound can't be taken out of it again. */
+/** Sends the sound through the equalizer and an amplifier. Only once it's needed: a sound can't be taken out of it again. */
 function ttAmplify() {
   if (!TT.gain) {
     const ctx = TT.ctx = new AudioContext(), limit = ctx.createDynamicsCompressor(), clip = ctx.createWaveShaper();
@@ -2561,10 +2561,63 @@ function ttAmplify() {
     clip.oversample = "4x";
     TT.gain = ctx.createGain();
     TT.drive = ctx.createGain();
-    ctx.createMediaElementSource(TT.audio).connect(TT.gain).connect(limit).connect(TT.drive).connect(clip).connect(ctx.destination);
+    TT.eq = EQ_BANDS.map((hz, i) => {
+      const f = ctx.createBiquadFilter();
+      f.type = i === 0 ? "lowshelf" : i === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
+      f.frequency.value = hz; f.Q.value = 1; f.gain.value = eqGains()[i];
+      return f;
+    });
+    TT.eq.reduce((from, f) => from.connect(f), ctx.createMediaElementSource(TT.audio)).connect(TT.gain).connect(limit).connect(TT.drive).connect(clip).connect(ctx.destination);
   }
   TT.ctx.resume().catch(() => {});
 }
+/* ---------- equalizer (TikTok sounds only: Spotify's own player is copy-protected, so its sound can't be changed) ---------- */
+
+const EQ_BANDS = [60, 150, 400, 1000, 2400, 6000, 12000]; // Hz
+const EQ_PRESETS = {
+  Flat: [0, 0, 0, 0, 0, 0, 0], "Bass boost": [7, 5, 1, 0, 0, 0, 0], "Extra bass": [12, 9, 2, -1, 0, 1, 1], Vocals: [-3, -2, 0, 4, 5, 2, 0],
+  Treble: [0, 0, 0, 0, 2, 5, 7], "Bass + treble": [7, 4, -1, -2, 0, 4, 6], Soft: [2, 1, 0, 0, -2, -5, -7],
+};
+/** The chosen boost or cut per band, in dB (-12 to 12). */
+function eqGains() { return EQ_BANDS.map((_, i) => Math.max(-12, Math.min(12, +S.eq?.[i] || 0))); }
+function eqSet(gains) {
+  S.eq = gains;
+  save();
+  if (TT.active && gains.some(Boolean)) ttAmplify(); // otherwise the next sound does this when it starts
+  TT.eq?.forEach((f, i) => f.gain.setTargetAtTime(eqGains()[i], TT.ctx.currentTime, 0.03));
+  eqPaint();
+}
+function eqPaint() {
+  const box = $("tt-eq");
+  if (!box) return;
+  const g = eqGains(), name = Object.keys(EQ_PRESETS).find((k) => EQ_PRESETS[k].every((v, i) => v === g[i]));
+  box.querySelectorAll("input").forEach((el, i) => {
+    el.value = g[i]; paintRange(el);
+    el.nextElementSibling.textContent = `${g[i] > 0 ? "+" : ""}${g[i]}`;
+  });
+  box.querySelectorAll("[data-eq]").forEach((b) => b.classList.toggle("sel", b.dataset.eq === name));
+  $("tt-eq-name").textContent = name ?? "Your own";
+}
+function eqHtml() {
+  const hz = (v) => (v < 1000 ? v : `${v / 1000}k`);
+  return `<details class="tt-eq" id="tt-eq" ${S.eqClosed ? "" : "open"}>
+    <summary><b>Equalizer</b><span id="tt-eq-name" class="muted"></span></summary>
+    <div class="seg">${Object.keys(EQ_PRESETS).map((k) => `<button data-eq="${k}">${k}</button>`).join("")}</div>
+    <div class="eq-bands">${EQ_BANDS.map((v) => `<label title="Double-click to reset"><input type="range" min="-12" max="12" step="1" aria-label="${v} Hz"><i></i><span>${hz(v)}</span></label>`).join("")}</div>
+    <small class="muted">For TikTok sounds. Spotify doesn't let apps change the sound of its songs.</small></details>`;
+}
+function eqWire() {
+  const box = $("tt-eq");
+  box.ontoggle = () => { S.eqClosed = !box.open; save(); };
+  box.querySelector(".seg").onclick = (e) => { const k = e.target.dataset.eq; if (k) eqSet([...EQ_PRESETS[k]]); };
+  box.querySelectorAll("input").forEach((el, i) => {
+    const put = (v) => eqSet(eqGains().map((g, j) => (j === i ? v : g)));
+    el.oninput = () => put(+el.value);
+    el.ondblclick = () => put(0);
+  });
+  eqPaint();
+}
+
 /** Shows the TikTok volume slider in the bottom bar instead of Spotify's while a TikTok sound is on. */
 function ttVolUI() {
   $("volume").classList.toggle("hidden", TT.active);
@@ -2718,6 +2771,7 @@ async function renderTikTok(el) {
         <div class="tt-seekrow"><span id="tt-cur">0:00</span><input type="range" id="tt-seek" min="0" max="1" step="0.1" value="0"><span id="tt-dur">0:00</span></div>
       </div>
     </div>
+    ${eqHtml()}
     ${TT.songs.length ? `<table class="tracks" id="tt-list">
       <thead><tr><th>#</th><th>TITLE</th><th class="tt-added">ADDED</th><th class="tt-acts"></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>
       <tbody>${TT.songs.map((s, i) => `
@@ -2734,6 +2788,7 @@ async function renderTikTok(el) {
       : `<div class="empty">No sounds yet. Paste a TikTok link above and press <b>Add song</b>: Aura saves the sound and its name so you can play it right here.</div>`}
     <div class="la-help" id="tt-sync"></div></div>`;
   renderSync();
+  eqWire();
 
   // keep the current song selected even though the list was reloaded
   TT.idx = TT.songs.findIndex((s) => s.id === playingId);
