@@ -598,3 +598,25 @@ body.karaoke .lyrics p.active .tr { -webkit-text-fill-color: rgba(255,255,255,.7
 .tt-acts { white-space: nowrap; opacity: 0; transition: opacity .15s; }
 .tracks tr.trow:hover .tt-acts { opacity: 1; }
 @media (max-width: 700px) { .tt-player { flex-direction: column; align-items: stretch; } .tt-art { width: 100%; height: auto; aspect-ratio: 1; } .tt-vol { display: none; } }
+
+/* ---------- Listen Along ---------- */
+.la-row { cursor: default; padding: 10px; }
+.la-row.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.la-row img.la-avatar { border-radius: 50%; }
+.la-row .pill { flex: none; padding: 8px 16px; font-size: 13px; }
+.la-row .pill:disabled { opacity: .4; pointer-events: none; }
+.la-help { margin: 0 24px 24px; padding: 18px 20px; max-width: 720px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; line-height: 1.6; }
+.la-help h3 { margin: 0 0 8px; font-size: 16px; }
+.la-help ol { margin: 0; padding-left: 20px; }
+.la-help li { margin-bottom: 6px; }
+.la-help p { margin: 10px 0 0; color: var(--muted); }
+.la-help .pill { padding: 3px 12px; font-size: 13px; }
+.la-badge { position: fixed; bottom: 104px; left: 50%; transform: translateX(-50%); z-index: 19; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px);
+  padding: 7px 8px 7px 14px; border-radius: 999px; background: rgba(22,25,34,.96); border: 1px solid var(--line); font-size: 13px; }
+.la-badge.hidden { display: none; }
+.la-badge i { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex: none; }
+.la-badge span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.la-badge button { border: 0; border-radius: 999px; padding: 5px 12px; background: rgba(255,255,255,.12); color: inherit; font: inherit; cursor: pointer; }
+.la-badge:not(.hidden) + .toast { bottom: 156px; }
+html.web.mobile .la-badge, html.web .la-badge { bottom: calc(var(--below, 92px) + 12px); }
+@media (max-width: 700px) { .la-row > img:not(.la-avatar) { display: none; } }
