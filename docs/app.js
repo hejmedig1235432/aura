@@ -17,7 +17,7 @@ const DEFAULTS = {
   accentMatch: false, accent: "#ffffff", gradientOn: true, accent2: "#fe9090",
   bgMode: "art", g1: "#0e1118", g2: "#3b4660", angle: 82,
   spotlight: true, spotSize: 226, spotStrength: 56,
-  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true, laFiller: "auto", discordButtons: true,
+  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true, laFiller: "auto", discordButtons: true, discordLyrics: true,
 };
 const SWATCHES = ["#22c55e", "#2dd4bf", "#38bdf8", "#6366f1", "#a855f7", "#ec4899", "#f43f5e", "#f97316", "#facc15", "#a3e635", "#ffffff", "#94a3b8"];
 const PRESETS = {
@@ -98,7 +98,7 @@ function set(key, value) {
   save();
   applySettings();
   if (key === "material") invoke("set_material", { kind: value }).catch(() => {});
-  if (key === "discord" || key === "discordButtons") updateDiscord();
+  if (key === "discord" || key === "discordButtons" || key === "discordLyrics") updateDiscord();
   if (key === "widgetHideIdle" || key === "widgetHideFullscreen") sendWidget();
   if (key === "autostart") invoke("set_autostart", { on: value }).catch((e) => toast(`Startup setting failed: ${e}`));
   if (key === "songWallpaper") {
@@ -1460,7 +1460,12 @@ async function renderQueue(el) {
 
 $("discord-id").value = S.discordId;
 $("discord-id").oninput = (e) => { S.discordId = e.target.value.trim(); save(); updateDiscord(); };
-let discordWasPlaying = null, discordError = "", discordStart = null, discordSentAt = 0;
+let discordWasPlaying = null, discordError = "", discordStart = null, discordSentAt = 0, discordLine = "";
+/** The lyric being sung now, for the line under the artist on Discord ("" when there is none). */
+function discordLyric() {
+  if (!S.discordLyrics || (LA?.follow && LA.playing) || !lyricLines.length || lastLine < 0) return "";
+  return `♪ ${lyricLines[lastLine]?.text ?? "♪"}`.slice(0, 128);
+}
 /** The buttons under the song on your Discord profile (Discord allows two). */
 function discordLinks(song) {
   if (!S.discordButtons) return [];
@@ -1483,12 +1488,12 @@ function updateDiscord() {
   }
   if (!S.discord || !S.discordId || !current.uri || !current.playing) { discordStart = null; invoke("discord_clear").catch(() => {}); return; }
   const start = Date.now() - current.pos - (performance.now() - current.at);
-  discordStart = start; discordSentAt = Date.now();
+  discordStart = start; discordSentAt = Date.now(); discordLine = discordLyric();
   invoke("discord_set", {
     appId: S.discordId, uri: current.uri,
     title: $("pb-title").textContent, artist: $("pb-artist").textContent,
-    // the line under the artist: who you're listening along with, otherwise the album
-    album: LA?.follow && LA.playing ? `Listening along with ${laName(LA.follow)}`.slice(0, 128) : $("np-sub").textContent.split(" — ")[1] ?? "",
+    // the line under the artist: who you're listening along with, otherwise the lyric or the album
+    album: LA?.follow && LA.playing ? `Listening along with ${laName(LA.follow)}`.slice(0, 128) : discordLine || ($("np-sub").textContent.split(" — ")[1] ?? ""),
     image: current.cover ?? "aura",
     buttons: discordLinks(/^spotify:track:\w+$/.test(current.uri) ? ["Play on Spotify", `https://open.spotify.com/track/${current.uri.split(":")[2]}`] : null),
     startMs: Math.round(start), endMs: Math.round(start + current.dur),
@@ -1521,6 +1526,8 @@ function tickExtras(pos) {
   if (current.playing !== discordWasPlaying) { discordWasPlaying = current.playing; updateDiscord(); }
   // jumped in the song: correct the time on Discord too, so friends listening along jump with you
   else if (discordStart && Date.now() - discordSentAt > 5000 && Math.abs(Date.now() - pos - discordStart) > 3000 && left > 0) updateDiscord();
+  // Discord accepts 5 status updates per 20 seconds, so lines that come faster than that are skipped
+  else if (discordStart && Date.now() - discordSentAt > 4200 && discordLyric() !== discordLine) updateDiscord();
   if (!current.playing || !current.dur) return;
 
   if (sleep.at && Date.now() >= sleep.at) { sleepNow(); return; }
