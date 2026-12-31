@@ -1471,6 +1471,22 @@ function discordLinks(song) {
   if (!S.discordButtons) return [];
   return [...(song ? [song] : []), ["Get Aura", "https://hejmedig1235432.github.io/aura/"]];
 }
+const DISCORD_LOGO = "https://hejmedig1235432.github.io/aura/logo.png";
+const ttLinks = new Map(); // sound id -> { url, until }
+/** A web address of the sound's cover, since Discord can't show the file saved on this PC.
+ *  Until it's found (or if it can't be), Aura's logo. TikTok's picture links stop working after a day. */
+function ttDiscordCover(s) {
+  const known = ttLinks.get(s.id);
+  if (known && Date.now() < known.until) return known.url;
+  if (!s.cover || !s.link) return DISCORD_LOGO;
+  ttLinks.set(s.id, { url: DISCORD_LOGO, until: Date.now() + 60000 }); // one lookup at a time; after a failure, a minute's rest
+  invoke("tiktok_cover_link", { link: s.link }).then((url) => {
+    if (!url) return;
+    ttLinks.set(s.id, { url, until: Date.now() + 12 * 3600000 });
+    if (TT.active && TT.songs[TT.idx]?.id === s.id) updateDiscord();
+  }).catch(() => {});
+  return DISCORD_LOGO;
+}
 function updateDiscord() {
   if (TT?.active) {
     const s = TT.songs[TT.idx], d = TT.audio.duration, on = S.discord && S.discordId && s && d && !TT.audio.paused;
@@ -1479,7 +1495,7 @@ function updateDiscord() {
     const from = Date.now() - TT.audio.currentTime * 1000;
     const line = (v) => String(v || "TikTok").slice(0, 120).padEnd(2); // Discord wants 2 to 128 characters
     invoke("discord_set", {
-      appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: "TikTok sound", image: "aura",
+      appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: "TikTok sound", image: ttDiscordCover(s),
       // without the ?... part, which can hold details about who shared the link
       buttons: discordLinks(/^https:\/\/([\w-]+\.)*tiktok\.com\//i.test(s.link ?? "") ? ["Watch on TikTok", s.link.split(/[?#]/)[0]] : null),
       startMs: Math.round(from), endMs: Math.round(from + d * 1000),
@@ -1494,7 +1510,7 @@ function updateDiscord() {
     title: $("pb-title").textContent, artist: $("pb-artist").textContent,
     // the line under the artist: who you're listening along with, otherwise the lyric or the album
     album: LA?.follow && LA.playing ? `Listening along with ${laName(LA.follow)}`.slice(0, 128) : discordLine || ($("np-sub").textContent.split(" — ")[1] ?? ""),
-    image: current.cover ?? "aura",
+    image: current.cover ?? DISCORD_LOGO,
     buttons: discordLinks(/^spotify:track:\w+$/.test(current.uri) ? ["Play on Spotify", `https://open.spotify.com/track/${current.uri.split(":")[2]}`] : null),
     startMs: Math.round(start), endMs: Math.round(start + current.dur),
   }).then(() => { discordError = ""; }).catch((e) => {
