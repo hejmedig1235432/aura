@@ -1044,6 +1044,7 @@ $("lv-close").onclick = () => showLyrics(false);
 
 let volBeforeMute = null;
 function toggleMute() {
+  if (TT?.active) { TT.audio.muted = !TT.audio.muted; return ttVolUI(); }
   const v = $("volume");
   if (volBeforeMute == null) { volBeforeMute = +v.value || 50; v.value = 0; }
   else { v.value = volBeforeMute; volBeforeMute = null; }
@@ -1055,6 +1056,7 @@ function toggleMute() {
 $("btn-mute").onclick = toggleMute;
 
 function nudgeVolume(delta) {
+  if (TT?.active) return ttVolume(TT.vol + delta);
   const v = $("volume");
   v.value = Math.max(0, Math.min(100, +v.value + delta));
   v.oninput({ target: v });
@@ -2028,7 +2030,7 @@ function showOverlay(action) {
   invoke("show_overlay", {
     payload: {
       title: $("pb-title").textContent, artist: $("pb-artist").textContent, cover: current.cover,
-      label, action, volume: +$("volume").value, playing: current.playing, liked: current.liked,
+      label, action, volume: TT?.active ? Math.min(100, TT.vol) : +$("volume").value, playing: current.playing, liked: current.liked,
       accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
     },
   }).catch((e) => reportLog(`overlay: ${e}`));
@@ -2531,7 +2533,52 @@ document.addEventListener("click", (e) => {
 // outside the page, so a song keeps playing while you browse other views.
 
 var TT = { active: false, songs: [], idx: -1, shuffle: false, repeat: false, audio: new Audio(), urls: new Map() };
-TT.audio.volume = Number(localStorage.getItem("prism.ttVol") ?? 0.8);
+
+/** Volume of TikTok sounds in percent, 0 to 300. Above 100 Aura amplifies the sound,
+ *  with a limiter and a soft clipper that keep the loud parts from crackling. */
+function ttVolume(v, unmute = true) {
+  TT.vol = Math.max(0, Math.min(300, Math.round(v)));
+  TT.audio.volume = Math.min(1, TT.vol / 100);
+  if (unmute) TT.audio.muted = false;
+  if (TT.vol > 100) ttAmplify();
+  if (TT.gain) {
+    const boost = Math.max(1, TT.vol / 100);
+    TT.gain.gain.value = boost;
+    TT.drive.gain.value = (1 + (boost - 1) * 0.3) / 4; // the clipper's curve covers -4 to 4
+  }
+  localStorage.setItem("prism.ttVol", TT.vol / 100);
+  ttVolUI();
+}
+/** Sends the sound through an amplifier. Only once it's needed: a sound can't be taken out of it again. */
+function ttAmplify() {
+  if (!TT.gain) {
+    const ctx = TT.ctx = new AudioContext(), limit = ctx.createDynamicsCompressor(), clip = ctx.createWaveShaper();
+    Object.entries({ threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.05 }).forEach(([k, x]) => (limit[k].value = x));
+    clip.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+      const x = (i / 2048 - 1) * 4, a = Math.abs(x);
+      return Math.sign(x) * (a < 0.65 ? a : 0.65 + 0.33 * Math.tanh((a - 0.65) / 0.33)); // unchanged up to 0.65, then bends towards 0.98
+    });
+    clip.oversample = "4x";
+    TT.gain = ctx.createGain();
+    TT.drive = ctx.createGain();
+    ctx.createMediaElementSource(TT.audio).connect(TT.gain).connect(limit).connect(TT.drive).connect(clip).connect(ctx.destination);
+  }
+  TT.ctx.resume().catch(() => {});
+}
+/** Shows the TikTok volume slider in the bottom bar instead of Spotify's while a TikTok sound is on. */
+function ttVolUI() {
+  $("volume").classList.toggle("hidden", TT.active);
+  $("tt-bar-vol").classList.toggle("hidden", !TT.active);
+  $("tt-bar-pct").classList.toggle("hidden", !TT.active);
+  $("tt-bar-pct").textContent = `${TT.vol}%`;
+  for (const el of [$("tt-bar-vol"), $("tt-vol")]) if (el) { el.value = TT.vol; paintRange(el); }
+  const muted = TT.active ? TT.audio.muted : volBeforeMute != null;
+  $("btn-mute").classList.toggle("on", muted);
+  $("btn-mute").innerHTML = icon(muted ? "mute" : "vol");
+}
+TT.vol = Math.round(Math.min(3, Number(localStorage.getItem("prism.ttVol") ?? 1)) * 100);
+TT.audio.volume = Math.min(1, TT.vol / 100);
+$("tt-bar-vol").oninput = (e) => ttVolume(+e.target.value);
 
 async function ttUrl(id, kind) {
   const key = id + kind;
@@ -2550,6 +2597,7 @@ async function ttPlay(i) {
   TT.idx = i;
   TT.active = true;
   current.playing = false;
+  ttVolume(TT.vol, false);
   TT.audio.src = await ttUrl(s.id, "mp3");
   await TT.audio.play().catch(() => {});
   invoke("control", { action: "pause" }).catch(() => {}); // don't play over Spotify
@@ -2565,7 +2613,7 @@ function ttStep(dir) {
   ttPlay((TT.idx + dir + n) % n);
 }
 TT.audio.onended = () => (TT.repeat ? ttPlay(TT.idx) : ttStep(1));
-TT.audio.onplay = TT.audio.onpause = () => ttSync();
+TT.audio.onplay = TT.audio.onpause = () => { if (TT.ctx && !TT.audio.paused) TT.ctx.resume().catch(() => {}); ttSync(); };
 for (const ev of ["playing", "pause", "seeked"]) TT.audio.addEventListener(ev, () => {
   clearTimeout(TT.discord);
   TT.discord = setTimeout(() => TT.active && updateDiscord(), 400); // once per change of song
@@ -2636,6 +2684,7 @@ function ttStop() {
   TT.active = false;
   ttBar.shown = null;
   TT.audio.pause();
+  ttVolUI();
   ttSync();
   refresh();
   updateDiscord();
@@ -2664,7 +2713,7 @@ async function renderTikTok(el) {
           <button class="big-play" id="tt-toggle"></button>
           <button class="ic" id="tt-next" title="Next">${icon("next")}</button>
           <button class="ic" id="tt-repeat" title="Repeat one">${icon("repeat")}</button>
-          <input type="range" id="tt-vol" class="tt-vol" min="0" max="1" step="0.01" title="Volume">
+          <input type="range" id="tt-vol" class="tt-vol" min="0" max="300" title="Volume (above 100% is extra loud)">
         </div>
         <div class="tt-seekrow"><span id="tt-cur">0:00</span><input type="range" id="tt-seek" min="0" max="1" step="0.1" value="0"><span id="tt-dur">0:00</span></div>
       </div>
@@ -2714,11 +2763,8 @@ async function renderTikTok(el) {
   $("tt-shuffle").onclick = () => { TT.shuffle = !TT.shuffle; ttSync(); };
   $("tt-repeat").onclick = () => { TT.repeat = !TT.repeat; ttSync(); };
   const vol = $("tt-vol");
-  vol.value = TT.audio.volume; vol.style.setProperty("--p", `${TT.audio.volume * 100}%`);
-  vol.oninput = () => {
-    TT.audio.volume = vol.value; vol.style.setProperty("--p", `${vol.value * 100}%`);
-    localStorage.setItem("prism.ttVol", vol.value);
-  };
+  vol.value = TT.vol; paintRange(vol);
+  vol.oninput = () => ttVolume(+vol.value);
   const seek = $("tt-seek");
   seek.oninput = () => { seek.dragging = true; $("tt-cur").textContent = ttSec(seek.value); };
   seek.onchange = () => { TT.audio.currentTime = seek.value; seek.dragging = false; };
