@@ -2613,7 +2613,7 @@ async function renderTikTok(el) {
   const playingId = TT.songs[TT.idx]?.id;
   TT.songs = await invoke("tiktok_list");
   if (Date.now() - SYNC.last > 60000) syncSoon(500);
-  el.innerHTML = `
+  el.innerHTML = `<div class="tt-page">
     <div class="view-head">
       <div class="eyebrow">YOUR SOUNDS</div><h1>TikTok Sounds</h1>
       <form class="tt-add" id="tt-add">
@@ -2638,20 +2638,20 @@ async function renderTikTok(el) {
       </div>
     </div>
     ${TT.songs.length ? `<table class="tracks" id="tt-list">
-      <thead><tr><th>#</th><th>TITLE</th><th>ADDED</th><th></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>
+      <thead><tr><th>#</th><th>TITLE</th><th class="tt-added">ADDED</th><th class="tt-acts"></th><th>${icon("clock").replace("<svg>", '<svg style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2">')}</th></tr></thead>
       <tbody>${TT.songs.map((s, i) => `
         <tr class="trow" data-i="${i}" data-id="${esc(s.id)}">
           <td class="num"><span>${i + 1}</span></td>
           <td class="title"><div class="t-cell"><img data-cover="${s.cover ? esc(s.id) : ""}" src="logo.png" onerror="this.onerror=null;this.src='logo.png'"><div>
             <b>${esc(s.title)}</b><span>${esc(s.artist)}</span></div></div></td>
-          <td class="muted">${esc(new Date(s.added).toLocaleDateString())}</td>
+          <td class="muted tt-added">${esc(new Date(s.added).toLocaleDateString())}</td>
           <td class="tt-acts">
             <button class="ic" data-act-tt="rename" title="Edit song name">${icon("dots")}</button>
             <button class="ic" data-act-tt="remove" title="Remove">${icon("x")}</button></td>
           <td class="muted">${ttSec(s.duration)}</td>
         </tr>`).join("")}</tbody></table>`
       : `<div class="empty">No sounds yet. Paste a TikTok link above and press <b>Add song</b>: Aura saves the sound and its name so you can play it right here.</div>`}
-    <div class="la-help" id="tt-sync"></div>`;
+    <div class="la-help" id="tt-sync"></div></div>`;
   renderSync();
 
   // keep the current song selected even though the list was reloaded
