@@ -367,7 +367,7 @@
     report: ({ msg }) => console.info("[aura]", msg),
   };
   // desktop-only: nothing to do in a browser
-  for (const c of ["set_material", "set_autostart", "open_spotify", "start_edge_player", "discord_set", "discord_clear",
+  for (const c of ["set_material", "set_autostart", "open_spotify", "start_edge_player", "discord_set", "discord_clear", "tiktok_cover_link",
     "toggle_widget", "show_overlay", "set_song_wallpaper", "restore_wallpaper", "toggle_desk", "desk_hot", "install_update", "start_player"]) {
     commands[c] = () => null;
   }

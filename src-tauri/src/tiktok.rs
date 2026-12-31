@@ -39,6 +39,53 @@ pub fn tiktok_list() -> Vec<Value> {
     load()
 }
 
+/// Looks a TikTok link up; the answer's "data" part.
+async fn lookup(http: &reqwest::Client, link: &str) -> Result<Value, String> {
+    let mut r: Value = http
+        .get("https://www.tikwm.com/api/")
+        .query(&[("url", link), ("hd", "0")])
+        .send().await.map_err(|e| format!("Couldn't reach the TikTok lookup service: {e}"))?
+        .json().await.map_err(|_| "The TikTok lookup service sent a bad answer. Try again.".to_string())?;
+    if r["code"].as_i64() != Some(0) {
+        return Err(r["msg"].as_str().unwrap_or("Couldn't read that TikTok link.").to_string());
+    }
+    Ok(r["data"].take())
+}
+
+/// The pictures to try as a cover, best first.
+fn cover_urls(d: &Value) -> Vec<&str> {
+    [&d["music_info"]["cover"], &d["cover"], &d["origin_cover"], &d["author"]["avatar"]].into_iter().filter_map(|v| v.as_str()).collect()
+}
+
+/// A real image a webview can show (TikTok sometimes answers HEIC or an error page).
+fn is_image(r: &reqwest::Response) -> bool {
+    r.status().is_success()
+        && r.headers().get("content-type").and_then(|v| v.to_str().ok())
+            .is_some_and(|t| ["image/jpeg", "image/png", "image/webp", "image/gif"].iter().any(|x| t.starts_with(x)))
+}
+
+/// Keeps only the parts of a TikTok picture link that it needs to work: Discord takes at most
+/// 256 characters and the full links are longer.
+fn short_link(url: &str) -> Option<String> {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let needed: Vec<&str> = query.split('&').filter(|p| p.starts_with("x-expires=") || p.starts_with("x-signature=")).collect();
+    let short = if needed.is_empty() { base.to_string() } else { format!("{base}?{}", needed.join("&")) };
+    (short.starts_with("https://") && short.len() <= 256).then_some(short)
+}
+
+/// A public link to a sound's cover for the Discord status. It works for about a day.
+#[tauri::command]
+pub async fn tiktok_cover_link(link: String) -> Result<Option<String>, String> {
+    let http = client();
+    let d = lookup(&http, link.trim()).await?;
+    for url in cover_urls(&d).into_iter().filter_map(short_link) {
+        if http.get(&url).send().await.is_ok_and(|r| is_image(&r)) {
+            return Ok(Some(url));
+        }
+    }
+    Ok(None)
+}
+
 #[tauri::command]
 pub async fn tiktok_add(link: String) -> Result<Value, String> {
     let link = link.trim().to_string();
@@ -46,15 +93,7 @@ pub async fn tiktok_add(link: String) -> Result<Value, String> {
         return Err("That doesn't look like a TikTok link.".into());
     }
     let http = client();
-    let r: Value = http
-        .get("https://www.tikwm.com/api/")
-        .query(&[("url", link.as_str()), ("hd", "0")])
-        .send().await.map_err(|e| format!("Couldn't reach the TikTok lookup service: {e}"))?
-        .json().await.map_err(|_| "The TikTok lookup service sent a bad answer. Try again.".to_string())?;
-    if r["code"].as_i64() != Some(0) {
-        return Err(r["msg"].as_str().unwrap_or("Couldn't read that TikTok link.").to_string());
-    }
-    let d = &r["data"];
+    let d = &lookup(&http, &link).await?;
     let m = &d["music_info"];
     let id = safe_id(&match &d["id"] { Value::String(s) => s.clone(), v => v.to_string() })?;
     let mut list = load();
@@ -71,12 +110,9 @@ pub async fn tiktok_add(link: String) -> Result<Value, String> {
     std::fs::write(dir().join(format!("{id}.mp3")), &bytes).map_err(|e| e.to_string())?;
 
     let mut has_cover = false;
-    // Only keep a real image the webview can show (TikTok sometimes answers HEIC or an error page).
-    for cu in [&m["cover"], &d["cover"], &d["origin_cover"], &d["author"]["avatar"]].into_iter().filter_map(|v| v.as_str()) {
+    for cu in cover_urls(d) {
         let Ok(c) = http.get(cu).send().await else { continue };
-        let ok_type = c.headers().get("content-type").and_then(|v| v.to_str().ok())
-            .is_some_and(|t| ["image/jpeg", "image/png", "image/webp", "image/gif"].iter().any(|x| t.starts_with(x)));
-        if !c.status().is_success() || !ok_type { continue }
+        if !is_image(&c) { continue }
         if let Ok(b) = c.bytes().await {
             if !b.is_empty() && std::fs::write(dir().join(format!("{id}.jpg")), &b).is_ok() {
                 has_cover = true;
@@ -125,4 +161,26 @@ pub fn tiktok_file(id: String, kind: String) -> Result<Response, String> {
         return Err("bad kind".into());
     }
     std::fs::read(dir().join(format!("{id}.{kind}"))).map(Response::new).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_link_keeps_only_what_is_needed() {
+        assert_eq!(short_link("https://a.b/c:q75.jpeg?dr=1&x-expires=5&x-signature=ab%3D&t=2").as_deref(), Some("https://a.b/c:q75.jpeg?x-expires=5&x-signature=ab%3D"));
+        assert_eq!(short_link("https://a.b/c.jpg").as_deref(), Some("https://a.b/c.jpg"));
+        assert_eq!(short_link(&format!("https://a.b/{}", "x".repeat(300))), None);
+        assert_eq!(short_link("http://a.b/c.jpg"), None);
+    }
+
+    /// Needs the internet: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn cover_link_works_live() {
+        let link = load()[0]["link"].as_str().unwrap().to_string();
+        let url = tauri::async_runtime::block_on(tiktok_cover_link(link)).unwrap().unwrap();
+        println!("{} characters", url.len());
+    }
 }

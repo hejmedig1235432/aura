@@ -1154,7 +1154,7 @@ fn main() {
             updates::check_update, updates::install_update,
             wallpaper::set_song_wallpaper, wallpaper::restore_wallpaper,
             desk::toggle_desk, desk::desk_hot, request_stats, app_version, idle_secs,
-            tiktok::tiktok_list, tiktok::tiktok_add, tiktok::tiktok_rename, tiktok::tiktok_remove, tiktok::tiktok_file
+            tiktok::tiktok_list, tiktok::tiktok_add, tiktok::tiktok_rename, tiktok::tiktok_remove, tiktok::tiktok_file, tiktok::tiktok_cover_link
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aura")
