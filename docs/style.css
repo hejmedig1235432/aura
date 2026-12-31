@@ -619,4 +619,12 @@ body.karaoke .lyrics p.active .tr { -webkit-text-fill-color: rgba(255,255,255,.7
 .la-badge button { border: 0; border-radius: 999px; padding: 5px 12px; background: rgba(255,255,255,.12); color: inherit; font: inherit; cursor: pointer; }
 .la-badge:not(.hidden) + .toast { bottom: 156px; }
 html.web.mobile .la-badge, html.web .la-badge { bottom: calc(var(--below, 92px) + 12px); }
-@media (max-width: 700px) { .la-row > img:not(.la-avatar) { display: none; } }
+/* narrow page (small window, or both side panels open): the button goes under the name */
+#la-list { container-type: inline-size; }
+@container (max-width: 460px) {
+  .la-row { flex-wrap: wrap; }
+  .la-row > div { flex: 1 1 calc(100% - 110px); }
+  .la-row > img:not(.la-avatar) { display: none; }
+  .la-row > .pill { order: 1; flex: 1; }
+  .la-row > .ic { order: 2; }
+}

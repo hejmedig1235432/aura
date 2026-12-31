@@ -1464,7 +1464,9 @@ function updateDiscord() {
   invoke("discord_set", {
     appId: S.discordId, uri: current.uri,
     title: $("pb-title").textContent, artist: $("pb-artist").textContent,
-    album: $("np-sub").textContent.split(" — ")[1] ?? "", image: current.cover ?? "aura",
+    // the line under the artist: who you're listening along with, otherwise the album
+    album: LA?.follow && LA.playing ? `Listening along with ${laName(LA.follow)}`.slice(0, 128) : $("np-sub").textContent.split(" — ")[1] ?? "",
+    image: current.cover ?? "aura",
     startMs: Math.round(start), endMs: Math.round(start + current.dur),
   }).then(() => { discordError = ""; }).catch((e) => {
     if (String(e) !== discordError) { discordError = String(e); toast(`Discord: ${e}`); }
@@ -2772,6 +2774,7 @@ function laStop() {
   clearTimeout(LA.pauseTimer);
   LA.pauseTimer = null;
   toast(`Stopped listening along with ${name}`);
+  updateDiscord();
   laBadge();
   if (onListenPage()) laPaint();
 }
@@ -2816,6 +2819,7 @@ async function laApply(id) {
     if (LA.follow !== id) return;
     if (Date.now() - s.start > 2500) await laSeek(s.start);
     setTimeout(refresh, 500);
+    setTimeout(updateDiscord, 1500); // same song as before: no song change to update the status
   } else if (Math.abs(s.start - LA.start) > 3000) { // they jumped in the song
     LA.start = s.start;
     await laSeek(s.start);
