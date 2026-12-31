@@ -627,4 +627,53 @@ html.web.mobile .la-badge, html.web .la-badge { bottom: calc(var(--below, 92px) 
   .la-row > img:not(.la-avatar) { display: none; }
   .la-row > .pill { order: 1; flex: 1; }
   .la-row > .ic { order: 2; }
+  .la-row > .ic[data-la="remove"] { order: 3; }
+}
+
+/* ---------- friends in the sidebar, notification card, playlist menu, sync ---------- */
+#friends { flex: none; }
+.fr { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.fr:hover { background: var(--hover); }
+.fr.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fr img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; }
+.fr div { flex: 1; min-width: 0; }
+.fr b, .fr span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr b { font-size: 14px; }
+.fr span { font-size: 12px; color: var(--muted); }
+.fr.more { font-size: 12px; color: var(--muted); }
+.section-label.hidden { display: none; }
+.la-card { position: fixed; right: 24px; bottom: 108px; z-index: 19; display: flex; align-items: center; gap: 12px; width: min(420px, calc(100vw - 32px)); padding: 12px;
+  border-radius: 14px; background: rgba(22,25,34,.98); border: 1px solid var(--line); box-shadow: 0 14px 36px rgba(0,0,0,.45); }
+.la-card.hidden { display: none; }
+.la-card img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; flex: none; }
+.la-card div { flex: 1; min-width: 0; }
+.la-card b, .la-card span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.la-card span { font-size: 13px; color: var(--muted); }
+.la-card .pill { flex: none; padding: 8px 14px; font-size: 13px; }
+html.web .la-card { bottom: calc(var(--below, 92px) + 16px); }
+@media (max-width: 700px) { .la-card { right: 16px; } }
+#pl-pick { max-height: 320px; overflow-y: auto; max-width: 260px; }
+#pl-pick b { padding: 8px 12px 6px; font-size: 13px; color: var(--muted); }
+#pl-pick button { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tt-sync { margin-top: 28px; }
+#tt-sync .tt-add { margin-top: 12px; }
+#tt-sync .tt-add .pill { padding: 9px 18px; }
+.tt-sync-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.tt-sync-btns .pill { padding: 7px 16px; }
+/* room for friends and playlists under the menu: smaller rows unless the window is very tall */
+#side nav { min-height: 80px; overflow-y: auto; scrollbar-width: none; }
+#playlists { min-height: 110px; }
+@media (max-height: 1040px) {
+  #side nav { gap: 1px; padding-bottom: 8px; }
+  #side nav a { padding: 4px 6px; border-radius: 9px; }
+  #side .nav-ic { width: 30px; height: 30px; border-radius: 8px; }
+  #side .nav-ic svg { width: 17px; height: 17px; }
+  #side .section-label { padding: 10px 8px 6px; }
+}
+/* TikTok player on phones: compact, and scrolls away instead of covering the list */
+@media (max-width: 700px) {
+  .tt-player { position: static; flex-direction: row; align-items: flex-start; gap: 14px; margin: 0 16px 16px; padding: 14px; }
+  .tt-art { width: 72px; height: 72px; aspect-ratio: auto; }
+  .tt-info h2 { font-size: 18px; }
+  .tt-ctrl { gap: 2px; }
 }

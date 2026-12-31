@@ -17,6 +17,7 @@
     "streaming", "user-read-email", "user-read-private", "user-read-playback-state", "user-modify-playback-state",
     "user-read-currently-playing", "user-read-recently-played", "user-top-read", "user-library-read",
     "user-library-modify", "playlist-read-private", "playlist-read-collaborative",
+    "playlist-modify-private", "playlist-modify-public",
   ].join(" ");
   const LRCLIB_CLIENT = "Aura web (personal Spotify client)";
 
@@ -287,6 +288,11 @@
     set_liked: async ({ id, on }) => {
       await api(on ? "PUT" : "DELETE", "/me/library", { uris: toUri(id) });
       forget("/me/library/contains", "/me/tracks");
+    },
+    playlist_add: async ({ id, uri }) => {
+      if (!token?.scope?.includes("playlist-modify-private")) throw "NEEDS_PLAYLIST_PERMISSION";
+      await api("POST", `/playlists/${encodeURIComponent(id)}/items`, {}, { uris: [toUri(uri)] });
+      forget("/playlists/", "/me/playlists");
     },
     top_items: ({ kind, range }) => get(`/me/top/${kind === "artists" ? "artists" : "tracks"}`, { time_range: range, limit: 50 }),
     artist: async ({ id }) => {

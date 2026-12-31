@@ -327,6 +327,11 @@ async fn restore_session(app: State<'_, App>) -> Res {
 async fn login(app: State<'_, App>) -> Res {
     {
         let mut sp = app.sp.lock().await;
+        // Asked for here and not in build_client(): rspotify drops a saved sign-in that lacks any
+        // scope listed there, which would sign everyone out. See playlist_add for older sign-ins.
+        for s in ["playlist-modify-private", "playlist-modify-public"] {
+            sp.oauth.scopes.insert(s.into());
+        }
         let url = sp.get_authorize_url(None).map_err(err)?;
         let waiter = tokio::task::spawn_blocking(wait_for_callback);
         webbrowser::open(&url).map_err(err)?;
@@ -522,6 +527,28 @@ async fn set_liked(app: State<'_, App>, id: String, on: bool) -> Res {
         return Err(format!("Spotify {}: {}", r.status(), r.text().await.unwrap_or_default()));
     }
     forget_cached(&app, &["/me/library/contains", "/me/tracks"]); // so the heart and Liked Songs update
+    Ok(Value::Null)
+}
+
+/// Adds a song to one of your own playlists. Sign-ins from before this existed lack the permission.
+#[tauri::command]
+async fn playlist_add(app: State<'_, App>, id: String, uri: String) -> Res {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("bad playlist id".into());
+    }
+    let uri = track_id(&uri)?.uri();
+    let sp = spotify(&app).await;
+    let allowed = sp.get_token().lock().await.unwrap().as_ref().is_some_and(|t| t.scopes.contains("playlist-modify-private"));
+    if !allowed {
+        return Err("NEEDS_PLAYLIST_PERMISSION".into());
+    }
+    let token = access_token(&sp).await?;
+    offline::count_sent();
+    let r = app.http.post(format!("{API}/playlists/{id}/items")).bearer_auth(token).json(&json!({ "uris": [uri] })).send().await.map_err(err)?;
+    if !r.status().is_success() {
+        return Err(format!("Spotify {}: {}", r.status(), r.text().await.unwrap_or_default()));
+    }
+    forget_cached(&app, &["/playlists/", "/me/playlists"]); // so the playlist shows the new song
     Ok(Value::Null)
 }
 
@@ -1119,7 +1146,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             restore_session, login, me, now_playing, devices, transfer, control, set_volume, seek,
-            shuffle, repeat, search, play_uris, play_playlist, add_queue, playlists, library, queue, is_liked, set_liked,
+            shuffle, repeat, search, play_uris, play_playlist, add_queue, playlists, library, queue, is_liked, set_liked, playlist_add,
             lyrics, set_material, set_autostart, open_spotify, sign_out, web_token, report, start_edge_player,
             sync_plays, play_counts, top_items, discord_set, discord_clear,
             index_lyrics, lyrics_search, translate, play_history, toggle_widget, widget_visible, foreground_fullscreen, low_memory,

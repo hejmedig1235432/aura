@@ -11,8 +11,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0e1118" />
   <title>Aura</title>
-  <link rel="stylesheet" href="style.css?v=20261231012614" />
-  <link rel="stylesheet" href="web.css?v=20261231012614" />
+  <link rel="stylesheet" href="style.css?v=20261231014518" />
+  <link rel="stylesheet" href="web.css?v=20261231014518" />
   <link rel="icon" href="logo.png" />
   <meta name="description" content="Aura: a Spotify client with lyrics, stats and a glassy look." />
 </head>
@@ -21,6 +21,7 @@
     <defs>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
       <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3 2.800 3 5.500"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
       <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
@@ -115,6 +116,8 @@
           <a data-view="history"><span class="nav-ic"><svg><use href="#i-cal"/></svg></span>History</a>
           <a data-view="wrapped"><span class="nav-ic"><svg><use href="#i-gift"/></svg></span>Wrapped</a>
         </nav>
+        <div class="section-label hidden" id="friends-label">FRIENDS LISTENING</div>
+        <div id="friends"></div>
         <div class="section-label">PLAYLISTS <span id="pl-count"></span></div>
         <div id="playlists"></div>
         <div class="user">
@@ -211,6 +214,9 @@
       <button id="tab-more"><svg><use href="#i-dots"/></svg><span>More</span></button>
     </nav>
 
+    <div id="la-card" class="la-card hidden"><img id="la-card-img" alt=""><div><b id="la-card-name"></b><span id="la-card-song"></span></div>
+      <button class="pill accent" id="la-card-play">Listen along</button><button class="ic" id="la-card-x" title="Close"><svg><use href="#i-x"/></svg></button></div>
+    <div id="pl-pick" class="ctx hidden"></div>
     <div id="la-badge" class="la-badge hidden"><i></i><span id="la-badge-text"></span><button id="la-badge-stop">Stop</button></div>
     <p id="toast" class="toast hidden"></p>
 
@@ -255,6 +261,7 @@
       <button data-ctx="upnext">Add to Up next</button>
       <button data-ctx="queue">Add to Spotify queue</button>
       <button data-ctx="like">Save to Liked Songs</button>
+      <button data-ctx="playlist">Add to playlist…</button>
       <button data-ctx="copy">Copy song link</button>
     </div>
   </section>
@@ -340,6 +347,8 @@
         <div class="group">DISCORD</div>
         <div class="row"><div><b>Show on Discord</b><small>"Listening to Aura" with the current song on your Discord profile</small></div>
           <span class="switch" data-set="discord"></span></div>
+        <div class="row"><div><b>Friend started listening</b><small>A small card when a friend on your Listen Along page puts music on</small></div>
+          <span class="switch" data-set="friendNotify"></span></div>
         <div class="row"><div><b>Discord application ID</b><small>From discord.com/developers/applications (name the app "Aura")</small></div>
           <input class="hex wide" id="discord-id" placeholder="1234567890" /></div>
 
@@ -383,7 +392,7 @@
     <canvas id="saver-viz" class="saver-viz"></canvas>
   </div>
 
-  <script src="web.js?v=20261231012614"></script>
-  <script src="app.js?v=20261231012614"></script>
+  <script src="web.js?v=20261231014518"></script>
+  <script src="app.js?v=20261231014518"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@ const DEFAULTS = {
   accentMatch: false, accent: "#ffffff", gradientOn: true, accent2: "#fe9090",
   bgMode: "art", g1: "#0e1118", g2: "#3b4660", angle: 82,
   spotlight: true, spotSize: 226, spotStrength: 56,
-  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true,
+  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true,
 };
 const SWATCHES = ["#22c55e", "#2dd4bf", "#38bdf8", "#6366f1", "#a855f7", "#ec4899", "#f43f5e", "#f97316", "#facc15", "#a3e635", "#ffffff", "#94a3b8"];
 const PRESETS = {
@@ -994,6 +994,8 @@ function enterApp() {
     return;
   }
   entered = true;
+  laConnect();
+  syncSoon(4000);
   const profileLoaded = loadSidebar();
   showWelcome(profileLoaded);
   profileLoaded.then(() => go({ kind: "home" }));
@@ -1101,6 +1103,7 @@ $("ctx").onclick = async (e) => {
   if (a === "play") playList(viewIsSearch || !viewTracks.length ? [{ uri: ctxUri }] : viewTracks, ctxUri);
   if (a === "queue") call("add_queue", { uri: ctxUri }).then(() => toast("Added to Spotify queue")).catch(() => {});
   if (a === "upnext") addUpNext(ctxUri);
+  if (a === "playlist") pickPlaylist(ctxUri, e.clientX, e.clientY);
   if (a === "like") call("set_liked", { id: ctxUri, on: true }).then(() => toast("Saved to Liked Songs")).catch(() => {});
   if (a === "copy") {
     const url = `https://open.spotify.com/track/${ctxUri.split(":").pop()}`;
@@ -1458,6 +1461,18 @@ $("discord-id").value = S.discordId;
 $("discord-id").oninput = (e) => { S.discordId = e.target.value.trim(); save(); updateDiscord(); };
 let discordWasPlaying = null, discordError = "", discordStart = null, discordSentAt = 0;
 function updateDiscord() {
+  if (TT?.active) {
+    const s = TT.songs[TT.idx], d = TT.audio.duration, on = S.discord && S.discordId && s && d && !TT.audio.paused;
+    discordStart = null;
+    if (!on) { invoke("discord_clear").catch(() => {}); return; }
+    const from = Date.now() - TT.audio.currentTime * 1000;
+    const line = (v) => String(v || "TikTok").slice(0, 120).padEnd(2); // Discord wants 2 to 128 characters
+    invoke("discord_set", {
+      appId: S.discordId, uri: "", title: line(s.title), artist: line(s.artist), album: "TikTok sound", image: "aura",
+      startMs: Math.round(from), endMs: Math.round(from + d * 1000),
+    }).catch(() => {});
+    return;
+  }
   if (!S.discord || !S.discordId || !current.uri || !current.playing) { discordStart = null; invoke("discord_clear").catch(() => {}); return; }
   const start = Date.now() - current.pos - (performance.now() - current.at);
   discordStart = start; discordSentAt = Date.now();
@@ -2503,7 +2518,6 @@ async function ttPlay(i) {
   TT.idx = i;
   TT.active = true;
   current.playing = false;
-  updateDiscord(); // the Spotify song isn't playing any more
   TT.audio.src = await ttUrl(s.id, "mp3");
   await TT.audio.play().catch(() => {});
   invoke("control", { action: "pause" }).catch(() => {}); // don't play over Spotify
@@ -2520,6 +2534,10 @@ function ttStep(dir) {
 }
 TT.audio.onended = () => (TT.repeat ? ttPlay(TT.idx) : ttStep(1));
 TT.audio.onplay = TT.audio.onpause = () => ttSync();
+for (const ev of ["playing", "pause", "seeked"]) TT.audio.addEventListener(ev, () => {
+  clearTimeout(TT.discord);
+  TT.discord = setTimeout(() => TT.active && updateDiscord(), 400); // once per change of song
+});
 TT.audio.ontimeupdate = () => {
   const bar = $("tt-seek");
   if (!bar || bar.dragging) return;
@@ -2588,11 +2606,13 @@ function ttStop() {
   TT.audio.pause();
   ttSync();
   refresh();
+  updateDiscord();
 }
 
 async function renderTikTok(el) {
-  TT.songs = await invoke("tiktok_list");
   const playingId = TT.songs[TT.idx]?.id;
+  TT.songs = await invoke("tiktok_list");
+  if (Date.now() - SYNC.last > 60000) syncSoon(500);
   el.innerHTML = `
     <div class="view-head">
       <div class="eyebrow">YOUR SOUNDS</div><h1>TikTok Sounds</h1>
@@ -2630,7 +2650,9 @@ async function renderTikTok(el) {
             <button class="ic" data-act-tt="remove" title="Remove">${icon("x")}</button></td>
           <td class="muted">${ttSec(s.duration)}</td>
         </tr>`).join("")}</tbody></table>`
-      : `<div class="empty">No sounds yet. Paste a TikTok link above and press <b>Add song</b>: Aura saves the sound and its name so you can play it right here.</div>`}`;
+      : `<div class="empty">No sounds yet. Paste a TikTok link above and press <b>Add song</b>: Aura saves the sound and its name so you can play it right here.</div>`}
+    <div class="la-help" id="tt-sync"></div>`;
+  renderSync();
 
   // keep the current song selected even though the list was reloaded
   TT.idx = TT.songs.findIndex((s) => s.id === playingId);
@@ -2646,6 +2668,7 @@ async function renderTikTok(el) {
     btn.disabled = true; btn.textContent = "Adding…";
     try {
       const s = await invoke("tiktok_add", { link });
+      ttTouched(s.id);
       toast(`Added “${s.title}”`);
       await renderTikTok(el);
     } catch (err) {
@@ -2675,8 +2698,9 @@ async function renderTikTok(el) {
     const act = e.target.closest("[data-act-tt]")?.dataset.actTt;
     if (act === "remove") {
       if (!confirm(`Remove “${s.title}” from TikTok Sounds?`)) return;
-      if (TT.songs[TT.idx]?.id === s.id) { TT.audio.pause(); TT.audio.removeAttribute("src"); TT.idx = -1; }
+      if (TT.songs[TT.idx]?.id === s.id) ttDrop();
       await invoke("tiktok_remove", { id: s.id });
+      ttTouched(s.id, true);
       return renderTikTok(el);
     }
     if (act === "rename") {
@@ -2685,6 +2709,7 @@ async function renderTikTok(el) {
       const artist = prompt("Artist", s.artist);
       if (artist === null) return;
       await invoke("tiktok_rename", { id: s.id, title, artist });
+      ttTouched(s.id);
       return renderTikTok(el);
     }
     if (TT.songs[TT.idx]?.id === s.id) TT.audio.paused ? TT.audio.play() : TT.audio.pause();
@@ -2701,11 +2726,15 @@ async function renderTikTok(el) {
 
 const LANYARD_INVITE = "https://discord.gg/UrXF2cfJ7F";
 var LA = { friends: [], data: new Map(), follow: null, uri: null, start: 0, playing: false, fixes: 0, appliedAt: 0,
-  ws: null, beat: null, retry: null, pauseTimer: null, busy: false, again: false };
+  ws: null, beat: null, retry: null, wait: 5000, pauseTimer: null, busy: false, again: false };
 try { LA.friends = JSON.parse(localStorage.getItem("aura.friends") || "[]").filter((f) => /^\d{17,20}$/.test(f?.id)); } catch {}
 const laSave = () => { try { localStorage.setItem("aura.friends", JSON.stringify(LA.friends)); } catch {} };
 const onListenPage = () => navHist.stack[navHist.idx]?.kind === "listen";
-const laNeeded = () => LA.friends.length > 0 && (!!LA.follow || onListenPage());
+const laNeeded = () => LA.friends.length > 0 && entered; // always: the sidebar and notifications use it too
+const laAvatar = (id) => {
+  const a = LA.data.get(id)?.discord_user?.avatar;
+  return a ? `https://cdn.discordapp.com/avatars/${id}/${a}.png?size=96` : "logo.png";
+};
 const laName = (id) => LA.friends.find((f) => f.id === id)?.name ?? "your friend";
 
 /** The song in someone's Discord status, or null. */
@@ -2739,6 +2768,7 @@ function laConnect() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.op === 1) {
+      LA.wait = 5000;
       say({ op: 2, d: { subscribe_to_ids: LA.friends.map((f) => f.id) } });
       LA.beat = setInterval(() => (laNeeded() ? say({ op: 3 }) : laClose()), m.d.heartbeat_interval);
     } else if (m.t === "INIT_STATE") {
@@ -2750,9 +2780,11 @@ function laConnect() {
       laChanged(id);
     }
   };
-  ws.onclose = () => { clearInterval(LA.beat); LA.ws = null; LA.retry = setTimeout(laConnect, 5000); };
+  ws.onclose = () => { clearInterval(LA.beat); LA.ws = null; LA.retry = setTimeout(laConnect, LA.wait); LA.wait = Math.min(LA.wait * 2, 60000); };
 }
 function laChanged(id) {
+  for (const f of LA.friends) if (!id || f.id === id) laNotice(f.id);
+  laSide();
   if (onListenPage()) laPaint();
   if (LA.follow && (!id || id === LA.follow)) laSync();
 }
@@ -2847,6 +2879,7 @@ setInterval(() => {
 function laBadge() {
   const b = $("la-badge");
   b.classList.toggle("hidden", !LA.follow);
+  laSide();
   if (!LA.follow) return;
   $("la-badge-text").textContent = laSong(LA.data.get(LA.follow))
     ? `Listening along with ${laName(LA.follow)}` : `Waiting for ${laName(LA.follow)} to play something`;
@@ -2894,7 +2927,9 @@ function renderListen(el) {
       const u = r.data.discord_user;
       LA.friends.push({ id, name: u.global_name || u.username });
       LA.data.set(id, r.data);
+      laState.set(id, { on: !!laSong(r.data), offAt: 0 });
       laSave();
+      laSide();
       laConnect();
       if ($("la-id")) $("la-id").value = "";
       if (onListenPage()) laPaint();
@@ -2905,9 +2940,15 @@ function renderListen(el) {
     const act = e.target.closest("[data-la]")?.dataset.la;
     if (!id || !act) return;
     if (act === "follow") return LA.follow === id ? laStop() : laStart(id);
+    const song = laSong(LA.data.get(id));
+    if (act === "like") return song && call("set_liked", { id: song.uri, on: true }).then(() => toast(`Saved “${song.title}” to Liked Songs`)).catch(() => {});
+    if (act === "playlist") return song && pickPlaylist(song.uri, e.clientX, e.clientY);
     if (LA.follow === id) laStop();
     LA.friends = LA.friends.filter((f) => f.id !== id);
     LA.data.delete(id);
+    laState.delete(id);
+    if ($("la-card").dataset.friend === id) $("la-card").classList.add("hidden");
+    laSide();
     laSave();
     laConnect();
     laPaint();
@@ -2920,15 +2961,273 @@ function laPaint() {
   const list = $("la-list");
   if (!list) return;
   list.innerHTML = LA.friends.map((f) => {
-    const p = LA.data.get(f.id), u = p?.discord_user, s = laSong(p), on = LA.follow === f.id;
-    const avatar = u?.avatar ? `https://cdn.discordapp.com/avatars/${f.id}/${u.avatar}.png?size=96` : "logo.png";
+    const p = LA.data.get(f.id), s = laSong(p), on = LA.follow === f.id;
     const status = s ? `${s.title} · ${s.artist}` : p ? "Not playing anything right now" : LA.data.has(f.id) ? "Not in Lanyard's server" : "Loading…";
-    return `<div class="qrow la-row${on ? " on" : ""}" data-friend="${f.id}">
-      <img class="la-avatar" src="${esc(avatar)}" alt="">
+    return `<div class="qrow la-row${on ? " on" : ""}" data-friend="${f.id}"${s ? ` data-uri="${esc(s.uri)}"` : ""}>
+      <img class="la-avatar" src="${esc(laAvatar(f.id))}" alt="">
       <div><b>${esc(f.name)}</b><span>${esc(status)}</span></div>
       ${s?.art ? `<img src="${esc(s.art)}" alt="">` : ""}
+      ${s ? `<button class="ic" data-la="like" title="Save to Liked Songs">${icon("heart")}</button>
+      <button class="ic" data-la="playlist" title="Add to playlist">${icon("plus")}</button>` : ""}
       <button class="pill${on ? "" : " accent"}" data-la="follow" ${s || on ? "" : "disabled"}>${on ? "Stop" : "Listen along"}</button>
       <button class="ic" data-la="remove" title="Remove ${esc(f.name)}">${icon("x")}</button>
     </div>`;
   }).join("") || `<div class="empty">No friends added yet.</div>`;
+}
+
+/* ================= friends: sidebar, notification, saving their songs ================= */
+
+/** Friends who are playing something, in the sidebar. */
+function laSide() {
+  const live = LA.friends.filter((f) => laSong(LA.data.get(f.id)));
+  $("friends-label").classList.toggle("hidden", !live.length);
+  $("friends").innerHTML = live.slice(0, 3).map((f) => {
+    const s = laSong(LA.data.get(f.id)), on = LA.follow === f.id;
+    return `<div class="fr${on ? " on" : ""}" data-friend="${f.id}" title="${esc(`${s.title} · ${s.artist}`)}">
+      <img src="${esc(laAvatar(f.id))}" alt=""><div><b>${esc(f.name)}</b><span>${esc(`${s.title} · ${s.artist}`)}</span></div>
+      <button class="ic" title="${on ? "Stop listening along" : "Listen along"}">${icon(on ? "x" : "play")}</button></div>`;
+  }).join("") + (live.length > 3 ? `<div class="fr more">${live.length - 3} more listening</div>` : "");
+}
+$("friends").onclick = (e) => {
+  const id = e.target.closest("[data-friend]")?.dataset.friend;
+  if (id && e.target.closest("button")) return LA.follow === id ? laStop() : laStart(id);
+  go({ kind: "listen" });
+};
+
+/** Shows a card when a friend starts listening after at least 10 minutes without music (so not
+ *  between songs, after a short pause, or for friends already listening when Aura opens). */
+const laState = new Map(); // friend id -> { on, offAt }
+function laNotice(id) {
+  const s = laSong(LA.data.get(id)), was = laState.get(id);
+  laState.set(id, { on: !!s, offAt: !s && was?.on ? Date.now() : was?.offAt ?? 0 });
+  if (!s && $("la-card").dataset.friend === id) $("la-card").classList.add("hidden");
+  if (!s || !was || was.on || Date.now() - was.offAt < 10 * 60000) return;
+  if (!S.friendNotify || LA.follow) return;
+  $("la-card").dataset.friend = id;
+  $("la-card-img").src = laAvatar(id);
+  $("la-card-name").textContent = `${laName(id)} started listening`;
+  $("la-card-song").textContent = `${s.title} · ${s.artist}`;
+  $("la-card").classList.remove("hidden");
+  clearTimeout(laNotice.timer);
+  const hide = () => { // while Aura is minimized the card waits for you
+    if (document.hidden) laNotice.timer = setTimeout(hide, 5000);
+    else $("la-card").classList.add("hidden");
+  };
+  laNotice.timer = setTimeout(hide, 12000);
+}
+$("la-card-play").onclick = () => { $("la-card").classList.add("hidden"); laStart($("la-card").dataset.friend); };
+$("la-card-x").onclick = () => $("la-card").classList.add("hidden");
+
+/** Menu with your own playlists, to add a song to one. */
+function pickPlaylist(uri, x, y) {
+  const mine = playlistCache.filter((p) => p.collaborative || (me?.id && p.owner?.id === me.id));
+  if (!mine.length) return toast("You don't have any playlists of your own yet. Make one in Spotify first.");
+  const m = $("pl-pick");
+  m.innerHTML = `<b>Add to playlist</b>` + mine.map((p) => `<button data-pl="${esc(p.id)}">${esc(p.name)}</button>`).join("");
+  m.classList.remove("hidden");
+  m.style.left = `${Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8))}px`;
+  m.onclick = (e) => {
+    const p = mine.find((q) => q.id === e.target.dataset.pl);
+    if (!p) return;
+    m.classList.add("hidden");
+    addToPlaylist(p, uri);
+  };
+}
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#pl-pick")) $("pl-pick").classList.add("hidden"); });
+
+async function addToPlaylist(p, uri) {
+  try {
+    await invoke("playlist_add", { id: p.id, uri });
+    toast(`Added to ${p.name}`);
+  } catch (e) {
+    if (!String(e).includes("NEEDS_PLAYLIST_PERMISSION")) return toast(isServerHiccup(e) ? SERVER_HICCUP : String(e));
+    // people who signed in before this feature haven't allowed it yet
+    if (!confirm("Aura needs your permission to change playlists. Sign in to Spotify again to allow it?")) return;
+    toast("Finish signing in to Spotify, then the song is added.");
+    try {
+      await invoke("login"); // the website leaves the page here
+      await invoke("playlist_add", { id: p.id, uri });
+      toast(`Added to ${p.name}`);
+    } catch (e2) { toast(String(e2)); }
+  }
+}
+
+/* ================= TikTok sounds on your PC and phone ================= */
+// The list (links and names, not the audio) is kept in your own Lanyard storage; each device
+// downloads the sounds itself. Lanyard's storage is public, so the list is encrypted with a key
+// made from your Lanyard API key, which only your devices have.
+
+const SYNC = { cfg: null, busy: false, again: false, last: 0, timer: null, msg: "" };
+try { SYNC.cfg = JSON.parse(localStorage.getItem("aura.sync") || "null"); } catch {}
+// when each sound last changed on this device: { id: { u: time, d: 1 if removed } }
+let ttMeta = {};
+try { ttMeta = JSON.parse(localStorage.getItem("aura.ttMeta") || "{}"); } catch {}
+const ttMetaSave = () => { try { localStorage.setItem("aura.ttMeta", JSON.stringify(ttMeta)); } catch {} };
+function ttTouched(id, removed) {
+  ttMeta[id] = removed ? { u: Date.now(), d: 1 } : { u: Date.now() };
+  ttMetaSave();
+  syncSoon();
+}
+function syncSoon(ms = 2000) {
+  if (!SYNC.cfg) return;
+  clearTimeout(SYNC.timer);
+  SYNC.timer = setTimeout(ttCloud, ms);
+}
+function syncSay(msg) { SYNC.msg = msg; if ($("tt-sync-msg")) $("tt-sync-msg").textContent = msg; }
+
+const syncCrypto = async (key) => crypto.subtle.importKey("raw",
+  await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`aura-tiktok-sync:${key}`)), "AES-GCM", false, ["encrypt", "decrypt"]);
+const pipe = async (data, stream) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
+/** List -> compressed, encrypted text in pieces that fit Lanyard's 30,000 characters per value. */
+async function syncPack(songs, key) {
+  const zipped = await pipe(new TextEncoder().encode(JSON.stringify(songs)), new CompressionStream("gzip"));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const box = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await syncCrypto(key), zipped));
+  let bin = "";
+  for (const b of [...iv, ...box]) bin += String.fromCharCode(b);
+  const parts = btoa(bin).match(/.{1,29000}/g);
+  return Object.fromEntries(parts.map((p, i) => [`aura_tt${i}`, i ? p : `${parts.length}.${p}`]));
+}
+async function syncUnpack(kv, key) {
+  const [, n, first] = (kv?.aura_tt0 ?? "").match(/^(\d+)\.(.*)$/) ?? [];
+  if (!n) return {};
+  let text = first;
+  for (let i = 1; i < +n; i++) text += kv[`aura_tt${i}`] ?? "";
+  const raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const zipped = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, await syncCrypto(key), raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(await pipe(zipped, new DecompressionStream("gzip"))));
+}
+async function lanyardMe(key, kv) {
+  const r = await fetch(`https://api.lanyard.rest/v1/users/@me${kv ? "/kv" : ""}`, {
+    method: kv ? "PATCH" : "GET", cache: "no-store",
+    headers: { Authorization: key, ...(kv ? { "Content-Type": "application/json" } : {}) }, body: kv && JSON.stringify(kv),
+  });
+  if (r.status === 401 || r.status === 403) throw "Lanyard didn't accept the key. Get a new one with /apikey.";
+  if (r.status === 429) throw "Lanyard is busy. Aura tries again in a few minutes.";
+  const j = r.status === 204 ? { success: true } : await r.json();
+  if (!j.success) throw j.error?.message ?? "Lanyard didn't answer properly.";
+  return j.data;
+}
+
+/** One sync: compare this device with the online list, the newest change to each sound wins. */
+async function ttCloud() {
+  if (!SYNC.cfg) return;
+  if (SYNC.busy) { SYNC.again = true; return; }
+  SYNC.busy = true;
+  SYNC.last = Date.now();
+  const { key } = SYNC.cfg;
+  let failed = 0, changed = false;
+  try {
+    syncSay("Syncing…");
+    const data = await lanyardMe(key);
+    // unreadable means it was written with an older API key: start again from this device's list
+    const remote = await syncUnpack(data?.kv, key).catch(() => ({}));
+    const local = Object.fromEntries((await invoke("tiktok_list")).map((s) => [s.id, s]));
+    const merged = {}, incoming = [];
+    let dirty = false;
+    for (const id of new Set([...Object.keys(remote), ...Object.keys(local), ...Object.keys(ttMeta).filter((i) => ttMeta[i].d)])) {
+      const s = local[id], R = remote[id];
+      const L = s ? { l: s.link, t: s.title, a: s.artist, u: ttMeta[id]?.u ?? (Date.parse(s.added) || 1) }
+        : ttMeta[id]?.d ? { d: 1, u: ttMeta[id].u } : null;
+      if (!R || (L && L.u > R.u)) { merged[id] = L; dirty = true; continue; }
+      merged[id] = R;
+      if (!L || R.u > L.u) incoming.push([id, R, s]);
+    }
+    if (dirty) await lanyardMe(key, await syncPack(merged, key));
+    const adds = incoming.filter(([, R, s]) => !R.d && !s).length;
+    let n = 0;
+    // oldest first: new sounds go on top of the list
+    for (const [id, R, s] of incoming.sort((a, b) => a[1].u - b[1].u)) {
+      if (!SYNC.cfg) return;
+      try {
+        if (R.d) {
+          if (s) {
+            if (TT.songs[TT.idx]?.id === id) ttDrop();
+            await invoke("tiktok_remove", { id });
+            changed = true;
+          }
+        } else {
+          if (!s) {
+            if (n++) await new Promise((r) => setTimeout(r, 1200)); // the lookup service allows one a second
+            syncSay(`Downloading ${n} of ${adds}…`);
+            await invoke("tiktok_add", { link: R.l });
+          }
+          await invoke("tiktok_rename", { id, title: R.t, artist: R.a });
+          changed = true;
+        }
+        ttMeta[id] = R.d ? { u: R.u, d: 1 } : { u: R.u };
+        ttMetaSave();
+      } catch { failed++; } // e.g. the TikTok was deleted: keep it in the list and try again next time
+    }
+    syncSay(failed ? `Synced, but ${failed} ${failed === 1 ? "sound" : "sounds"} couldn't be downloaded.`
+      : `Synced at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`);
+  } catch (e) {
+    syncSay(e instanceof TypeError ? "Couldn't reach Lanyard. Aura tries again in a few minutes." : String(e?.message ?? e));
+  } finally {
+    SYNC.busy = false;
+    if (changed) await ttReload();
+    if (SYNC.again) { SYNC.again = false; syncSoon(); }
+  }
+}
+/** Shows the changed list, keeping the playing sound and anything typed in the link box. */
+async function ttReload() {
+  if (navHist.stack[navHist.idx]?.kind === "tiktok") {
+    const typed = $("tt-link")?.value ?? "";
+    await renderTikTok($("view"));
+    $("tt-link").value = typed;
+    return;
+  }
+  const id = TT.songs[TT.idx]?.id;
+  TT.songs = await invoke("tiktok_list");
+  TT.idx = TT.songs.findIndex((s) => s.id === id);
+}
+/** The playing sound is being removed: stop it and give the player back to Spotify. */
+function ttDrop() {
+  ttStop();
+  TT.audio.pause();
+  TT.audio.removeAttribute("src");
+  TT.idx = -1;
+}
+setInterval(() => { if (!document.hidden) syncSoon(0); }, 5 * 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - SYNC.last > 60000) syncSoon(0); });
+
+/** The sync box under the TikTok list. */
+function renderSync() {
+  const box = $("tt-sync");
+  if (!box) return;
+  if (SYNC.cfg) {
+    box.innerHTML = `<h3>Sync is on</h3><p id="tt-sync-msg">${esc(SYNC.msg)}</p>
+      <p>Paste the same key in Aura on your other devices to get the same list there.</p>
+      <div class="tt-sync-btns"><button class="pill" id="tt-sync-now">Sync now</button><button class="pill" id="tt-sync-off">Turn off on this device</button></div>`;
+    $("tt-sync-now").onclick = () => syncSoon(0);
+    $("tt-sync-off").onclick = () => {
+      SYNC.cfg = null; SYNC.msg = "";
+      localStorage.removeItem("aura.sync");
+      renderSync();
+    };
+    return;
+  }
+  box.innerHTML = `<h3>Same list on your PC and phone</h3>
+    <ol>
+      <li>Join Lanyard's Discord server, if you haven't. <button class="pill" id="tt-sync-invite">Copy invite link</button></li>
+      <li>In the server, type <b>/apikey</b>. The Lanyard bot gives you a key.</li>
+      <li>Paste the key here and in Aura on your other devices.</li>
+    </ol>
+    <form class="tt-add" id="tt-sync-form"><input id="tt-sync-key" type="password" placeholder="Your Lanyard API key" autocomplete="off" />
+      <button class="pill accent">Turn on sync</button></form>
+    <p id="tt-sync-msg">${esc(SYNC.msg)}</p>
+    <p>Keep the key to yourself, like a password. Your list is encrypted before it leaves this device.</p>`;
+  $("tt-sync-invite").onclick = () => navigator.clipboard.writeText(LANYARD_INVITE).then(() => toast("Invite link copied")).catch(() => toast(LANYARD_INVITE));
+  $("tt-sync-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const key = $("tt-sync-key").value.trim();
+    if (!key) return;
+    syncSay("Checking the key…");
+    try { await lanyardMe(key); } catch (err) { return syncSay(err instanceof TypeError ? "Couldn't reach Lanyard. Check the key and try again." : String(err)); }
+    SYNC.cfg = { key };
+    localStorage.setItem("aura.sync", JSON.stringify(SYNC.cfg));
+    renderSync();
+    ttCloud();
+  };
 }
