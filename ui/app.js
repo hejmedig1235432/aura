@@ -2819,7 +2819,7 @@ async function fullFind(q) {
   const r = await invoke("search", { query: q }).catch((e) => { toast(`Search: ${e}`); return null; });
   if (FULL.id !== id || FULL.q !== q) return; // another sound or another search by now
   FULL.busy = false;
-  FULL.hits = r && normalize(r.items || []).slice(0, 5);
+  FULL.hits = r && normalize(r.tracks?.items || []).slice(0, 10);
   fullPaint();
 }
 /** The "Full song" card on the TikTok page. */
@@ -2836,7 +2836,7 @@ function fullPaint() {
         <div><b>${esc(t.name)}</b><span>${esc(artists(t))} · ${fmt(durOf(t))}</span></div>
         <button class="ic" data-h="like" title="Save to Liked Songs">${icon("heart")}</button>
         <button class="ic" data-h="playlist" title="Add to playlist">${icon("plus")}</button></div>`).join("")}</div>`
-      : `<small class="muted">Nothing found. Try the song's real name, or a few words of it.</small>`}`;
+      : `<small class="muted">Nothing found. Try the song's real name together with the artist.</small>`}`;
   box.querySelector("form").onsubmit = (e) => { e.preventDefault(); if (!FULL.busy) fullFind($("full-q").value.trim()); };
   box.onclick = (e) => {
     const t = FULL.hits?.[e.target.closest("[data-hit]")?.dataset.hit], act = e.target.closest("[data-h]")?.dataset.h;
