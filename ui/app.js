@@ -17,7 +17,7 @@ const DEFAULTS = {
   accentMatch: false, accent: "#ffffff", gradientOn: true, accent2: "#fe9090",
   bgMode: "art", g1: "#0e1118", g2: "#3b4660", angle: 82,
   spotlight: true, spotSize: 226, spotStrength: 56,
-  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true,
+  material: "tabbed", blur: 30, panelAlpha: 55, autostart: true, webPlayerBeta: false, edgePlayer: true, fade: true, discord: true, discordId: "1567260633156554803", lyricsOffset: 400, visualizer: true, saverMin: "5", welcome: true, friendNotify: true, laFiller: "auto",
 };
 const SWATCHES = ["#22c55e", "#2dd4bf", "#38bdf8", "#6366f1", "#a855f7", "#ec4899", "#f43f5e", "#f97316", "#facc15", "#a3e635", "#ffffff", "#94a3b8"];
 const PRESETS = {
@@ -218,7 +218,7 @@ const isServerHiccup = (e) => /\b50[0234]\b|Bad Gateway|Service Unavailable|Gate
 const SERVER_HICCUP = "Spotify's servers didn't answer. Try again in a moment.";
 
 async function call(cmd, args) {
-  if (cmd === "seek") laStop(); // you moved in the song yourself
+  if (cmd === "seek" && !LA?.filler) laStop(); // you moved in the song yourself
   lastAction = Date.now();
   try {
     return await invoke(cmd, args).catch(async (e) => {
@@ -1392,14 +1392,14 @@ async function playNextFromUpNext() {
   saveUpNext();
   if (onQueuePage()) renderQueue($("view"));
   await pickDeviceFor(n.uri);
-  await withFade(() => withDevice(() => invoke("play_uris", { uris: [n.uri], start: n.uri })));
+  await withFade(() => withDevice(() => invoke("play_uris", { uris: [n.uri], start: n.uri }), LA?.filler));
   setTimeout(refresh, 500);
 }
 
 async function skip(action) {
   if (TT?.active) return action === "prev" && TT.audio.currentTime > 3 ? void (TT.audio.currentTime = 0) : ttStep(action === "prev" ? -1 : 1);
   if (action === "next" && upNext.length) return playNextFromUpNext();
-  await withFade(() => withDevice(() => invoke("control", { action })));
+  await withFade(() => withDevice(() => invoke("control", { action }), LA?.filler));
   setTimeout(refresh, 400);
 }
 
@@ -1530,11 +1530,11 @@ function tickExtras(pos) {
     fadeVolume(ends.restoreVol, 0, 2200);
   }
   // play from Up next instead of letting Spotify continue
-  if (upNext.length && !LA?.follow && left < 1200 && ends.advancedFor !== current.uri) {
+  if (upNext.length && (!LA?.follow || LA.filler) && left < 1200 && ends.advancedFor !== current.uri) {
     ends.advancedFor = current.uri;
     const n = upNext.shift();
     saveUpNext();
-    withDevice(() => invoke("play_uris", { uris: [n.uri], start: n.uri })).then(() => setTimeout(refresh, 500));
+    withDevice(() => invoke("play_uris", { uris: [n.uri], start: n.uri }), LA?.filler).then(() => setTimeout(refresh, 500));
   }
 }
 
@@ -2726,7 +2726,7 @@ async function renderTikTok(el) {
 
 const LANYARD_INVITE = "https://discord.gg/UrXF2cfJ7F";
 var LA = { friends: [], data: new Map(), follow: null, uri: null, start: 0, playing: false, fixes: 0, appliedAt: 0,
-  ws: null, beat: null, retry: null, wait: 5000, pauseTimer: null, busy: false, again: false };
+  ws: null, beat: null, retry: null, wait: 5000, pauseTimer: null, filler: false, gone: false, busy: false, again: false };
 try { LA.friends = JSON.parse(localStorage.getItem("aura.friends") || "[]").filter((f) => /^\d{17,20}$/.test(f?.id)); } catch {}
 const laSave = () => { try { localStorage.setItem("aura.friends", JSON.stringify(LA.friends)); } catch {} };
 const onListenPage = () => navHist.stack[navHist.idx]?.kind === "listen";
@@ -2739,6 +2739,10 @@ const laName = (id) => LA.friends.find((f) => f.id === id)?.name ?? "your friend
 
 /** The song in someone's Discord status, or null. */
 function laSong(p) {
+  const s = laStatusSong(p);
+  return s && s.end && Date.now() > s.end + 15000 ? null : s;
+}
+function laStatusSong(p) {
   const s = p?.spotify;
   if (s && /^[A-Za-z0-9]{22}$/.test(s.track_id ?? "") && s.timestamps?.start) {
     return { uri: `spotify:track:${s.track_id}`, title: s.song, artist: s.artist, art: s.album_art_url, start: +s.timestamps.start, end: +s.timestamps.end || 0 };
@@ -2792,7 +2796,7 @@ function laChanged(id) {
 /* ---------- following ---------- */
 
 function laStart(id) {
-  Object.assign(LA, { follow: id, uri: null, playing: false, fixes: 0 });
+  Object.assign(LA, { follow: id, uri: null, playing: false, fixes: 0, filler: false, gone: false });
   laBadge();
   if (onListenPage()) laPaint();
   if (!LA.ws) laConnect();
@@ -2803,6 +2807,7 @@ function laStop() {
   if (!LA?.follow) return;
   const name = laName(LA.follow);
   LA.follow = null;
+  LA.filler = LA.gone = false;
   clearTimeout(LA.pauseTimer);
   LA.pauseTimer = null;
   toast(`Stopped listening along with ${name}`);
@@ -2824,24 +2829,21 @@ async function laApply(id) {
   const s = laSong(LA.data.get(id));
   if (!s) {
     // Discord drops the status when they pause, and sometimes briefly between songs: wait a little
-    if (LA.playing && !LA.pauseTimer) {
-      LA.pauseTimer = setTimeout(async () => {
-        LA.pauseTimer = null;
-        if (LA.follow !== id || laSong(LA.data.get(id))) return;
-        LA.playing = false;
-        await invoke("control", { action: "pause" }).catch(() => {});
-        laBadge();
-        setTimeout(refresh, 400);
-      }, 4000);
+    if (LA.gone) {
+      LA.gone = LA.playing = false;
+      await laFill(id);
+    } else if (LA.playing && !LA.pauseTimer) {
+      LA.pauseTimer = setTimeout(() => { LA.pauseTimer = null; LA.gone = true; laSync(); }, 5000);
     }
     return laBadge();
   }
+  LA.gone = false;
   clearTimeout(LA.pauseTimer);
   LA.pauseTimer = null;
   if (s.end && Date.now() > s.end) return; // that song just finished: the next one is on its way
   if (s.uri !== LA.uri || !LA.playing) {
     if (s.uri !== LA.uri) LA.fixes = 0;
-    Object.assign(LA, { uri: s.uri, start: s.start, playing: true });
+    Object.assign(LA, { uri: s.uri, start: s.start, playing: true, filler: false });
     ttStop();
     lastPlay.uris = [s.uri];
     await pickDeviceFor(s.uri);
@@ -2859,6 +2861,35 @@ async function laApply(id) {
   LA.appliedAt = Date.now();
   laBadge();
 }
+/** Your own playlists, the ones Spotify lets Aura read. */
+const ownPlaylists = () => playlistCache.filter((p) => p.collaborative || (me?.id && p.owner?.id === me.id));
+
+/** The friend stopped: play your own music, shuffled, until they play something again. */
+async function laFill(id) {
+  const tracksOf = (kind, plId) => invoke("library", { kind, id: plId ?? null }).then((r) => normalize(r.items || [])).catch(() => []);
+  let tracks = [];
+  if (S.laFiller !== "none") {
+    const mine = ownPlaylists(), chosen = mine.find((p) => p.id === S.laFiller);
+    // no choice made: your first playlist that has songs; Liked Songs if there's none
+    const tryThese = S.laFiller === "liked" ? [] : chosen ? [chosen] : mine.slice(0, 5);
+    for (const p of tryThese) if (!tracks.length && LA.follow === id) tracks = await tracksOf("playlist", p.id);
+    if (!tracks.length && LA.follow === id) tracks = await tracksOf("liked");
+  }
+  if (LA.follow !== id || laSong(LA.data.get(id))) return; // stopped following, or they're back already
+  const uris = tracks.map(trackUri).filter((u) => /^spotify:track:/.test(u));
+  if (!uris.length) {
+    await invoke("control", { action: "pause" }).catch(() => {});
+    setTimeout(refresh, 400);
+    return;
+  }
+  for (let i = uris.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [uris[i], uris[j]] = [uris[j], uris[i]]; }
+  lastPlay.uris = uris.slice(0, 100);
+  LA.filler = true;
+  await pickDeviceFor(uris[0]);
+  if (LA.follow !== id) return;
+  await withDevice(() => invoke("play_uris", { uris: lastPlay.uris, start: uris[0] }), true);
+  setTimeout(refresh, 500);
+}
 async function laSeek(start) {
   const ms = Math.max(0, Date.now() - start);
   await invoke("seek", { ms }).catch(() => {});
@@ -2866,6 +2897,7 @@ async function laSeek(start) {
 }
 // Buffering or a retry can leave Aura behind: line it up again, at most 3 times per song
 setInterval(() => {
+  if (LA.follow && LA.playing && !LA.pauseTimer && !laSong(LA.data.get(LA.follow))) laChanged(LA.follow); // song long over
   if (!LA.follow || !LA.playing || LA.busy || !current.playing || current.uri !== LA.uri) return;
   if (LA.fixes >= 3 || Date.now() - LA.appliedAt < 8000) return;
   const off = Date.now() - LA.start - (current.pos + performance.now() - current.at);
@@ -2882,7 +2914,8 @@ function laBadge() {
   laSide();
   if (!LA.follow) return;
   $("la-badge-text").textContent = laSong(LA.data.get(LA.follow))
-    ? `Listening along with ${laName(LA.follow)}` : `Waiting for ${laName(LA.follow)} to play something`;
+    ? `Listening along with ${laName(LA.follow)}`
+    : LA.filler ? `Playing your music until ${laName(LA.follow)} is back` : `Waiting for ${laName(LA.follow)} to play something`;
 }
 $("la-badge-stop").onclick = laStop;
 
@@ -2898,6 +2931,9 @@ function renderListen(el) {
       </form>
     </div>
     <div class="qlist" id="la-list"></div>
+    <label class="la-filler">When their music stops, play
+      <select id="la-filler"><option value="auto">my first playlist</option><option value="liked">Liked Songs</option>
+        ${ownPlaylists().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}<option value="none">nothing (wait)</option></select></label>
     <div class="la-help">
       <h3>How to add a friend</h3>
       <ol>
@@ -2909,6 +2945,9 @@ function renderListen(el) {
         To let friends follow you, join the same server and send them your own user ID.</p>
       <p>Joining Lanyard makes someone's Discord status, including their music, visible to anyone who has their ID. Leaving the server stops it.</p>
     </div>`;
+  $("la-filler").value = S.laFiller;
+  if (!$("la-filler").value) $("la-filler").value = "auto"; // that playlist is gone
+  $("la-filler").onchange = (e) => { S.laFiller = e.target.value; save(); };
   $("la-invite").onclick = () => navigator.clipboard.writeText(LANYARD_INVITE)
     .then(() => toast("Invite link copied. Send it to your friend.")).catch(() => toast(LANYARD_INVITE));
   $("la-add").onsubmit = async (e) => {
@@ -3020,7 +3059,7 @@ $("la-card-x").onclick = () => $("la-card").classList.add("hidden");
 
 /** Menu with your own playlists, to add a song to one. */
 function pickPlaylist(uri, x, y) {
-  const mine = playlistCache.filter((p) => p.collaborative || (me?.id && p.owner?.id === me.id));
+  const mine = ownPlaylists();
   if (!mine.length) return toast("You don't have any playlists of your own yet. Make one in Spotify first.");
   const m = $("pl-pick");
   m.innerHTML = `<b>Add to playlist</b>` + mine.map((p) => `<button data-pl="${esc(p.id)}">${esc(p.name)}</button>`).join("");
